@@ -3,6 +3,7 @@ import { checkRevolutionInstalled, registerEngineCommands } from "./commands/eng
 import { registerPreviewCommands } from "./commands/previewScreens";
 import { registerScreenEditor } from "./commands/screenEditor";
 import { registerErdCommands } from "./commands/erd";
+import { registerFieldbusCommand } from "./commands/fieldbus";
 import { registerSfcCommands } from "./commands/sfc";
 import { registerCallMapCommands } from "./commands/callMap";
 import { registerDocsCommands } from "./commands/docs";
@@ -20,6 +21,7 @@ export function activate(context: vscode.ExtensionContext): void {
   registerPreviewCommands(context);
   registerScreenEditor(context);
   registerErdCommands(context);
+  registerFieldbusCommand(context);
   registerSfcCommands(context);
   registerCallMapCommands(context);
   registerDocsCommands(context);
