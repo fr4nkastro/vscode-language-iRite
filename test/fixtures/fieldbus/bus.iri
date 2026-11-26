@@ -1,0 +1,12 @@
+type BusImage is array[32] of integer;
+cPort: constant integer := 1;
+cSlotA: constant integer := 1; -- 400257
+cSlotB: constant integer := 2; -- 400259
+procedure P;
+ data: BusImage;
+ r: SysCode;
+ begin
+  data[cSlotA] := 7;
+  data[cSlotB] := 65536;
+  r := SetImage(cPort, data);
+ end;

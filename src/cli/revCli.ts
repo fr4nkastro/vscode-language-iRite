@@ -20,6 +20,8 @@ import { parseRev } from "../rev";
 import { widgetTypeDef } from "../rev/widgetCatalog";
 import { runDbCommand } from "./dbCommands";
 import { runDiagnose } from "./diagnose";
+import { runFieldbusCommand, runModbusCommand } from "./fieldbusCommands";
+import type { CliDeps } from "./fieldbusCommands";
 import { runRegenIri } from "./regenCommand";
 import { runWidgetCommand } from "./widgetCommands";
 import type { WriteFs } from "./writeCore";
@@ -58,6 +60,12 @@ export const USAGE = `Usage: rev-cli <command> <file.rev> [options]
   regen-iri <rev> [--write] [--expect-hash h]         Regenerate <rev basename>.iri (main.iri) from the .rev: dry-run reports create / replace / unchanged
                                                       with a line diff; --write backs up (main.iri.bak) and replaces. --expect-hash guards the .iri bytes.
   diagnose <project-dir|file.rev|main.src>            Read-only JSON of the Problems rules: irite-sfc, irite-db-access, widgets (overlap, out-of-bounds)
+  fieldbus map <project-dir|main.src> [--swap None|Byte|Word|Both] [--register-base n] [--output-type int16|int32|real32] [--output-size n]
+               [--input-type int16|int32|real32] [--input-size n]   Register map inferred from the code (+ optional manual card config), as JSON
+  modbus read --host <ip> [--port 502] [--unit 1] [--fn 3|4] --address <n> --count <n> [--timeout-ms 2000]
+              [--type int16|uint16|int32|uint32|real32] [--swap None|Byte|Word|Both]   Read registers (FC03/FC04) and decode them, as JSON.
+              --address is a 0-based protocol address or a Modicon 3xxxxx/4xxxxx register (sets --fn).
+  modbus read --host <ip> --map <project-dir|main.src> [...]   Read the range of the inferred toMaster entries and decode each by name
 Database types: 1 Byte, 2 Short Integer, 3 Long Integer, 4 Single Precision Real, 5 Double Precision Real,
 6 Fixed Length String, 7 Variable Length String, 8 DateTime (fields of an unknown type code stay read-only).
 Write commands are DRY-RUN by default and print JSON { ok, command, file, dryRun, fileHash, newHash?, backup?,
@@ -67,7 +75,9 @@ written by widget/db commands; the constant lines that change are listed in "war
 Exit codes: 0 ok, 1 file not readable, 2 usage, 3 validation/refused, 4 stale file, 5 write/backup/readback failure.
 Each widget lists "props": its named properties from the widget catalog (type name in "typeName").
 An explicit --firmware-images directory must contain a usable image cache.
-screens, widgets, render and diagnose are read-only. regen-iri never writes the .rev, and writes the .iri only with --write.
+screens, widgets, render, diagnose, fieldbus map and modbus read are read-only. modbus is READ ONLY: there is no modbus write (it fails with usage error 2); only function codes 3 and 4 are sent.
+modbus errors (unreachable, timeout, Modbus exception) exit 1 as JSON { ok:false, command, error, kind }.
+ regen-iri never writes the .rev, and writes the .iri only with --write.
 diagnose prints { ok, command, project, rev, diagnostics: [{ source, severity, file, line?, message, code? }], counts } and exits 0 even when it finds problems.
 `;
 
@@ -170,6 +180,9 @@ export function runCli(argv: string[], io: CliIo): CliResult {
 	if (argv[0] === "diagnose") {
 		return runDiagnose(argv, io);
 	}
+	if (argv[0] === "fieldbus") {
+		return runFieldbusCommand(argv, io);
+	}
 	const args = parseArgs(argv);
 	if (typeof args === "string") {
 		return fail(2, `${args}\n${USAGE}`);
@@ -232,4 +245,9 @@ export function runCli(argv: string[], io: CliIo): CliResult {
 		},
 	});
 	return args.out ? { code: 0, stdout: "", stderr: "", out: { path: args.out, content: svg } } : { code: 0, stdout: svg, stderr: "" };
+}
+
+/** `runCli` plus the commands that need the network (`modbus`); `deps.modbusRead` is injected by tests. */
+export async function runCliAsync(argv: string[], io: CliIo, deps: CliDeps = {}): Promise<CliResult> {
+	return argv[0] === "modbus" ? runModbusCommand(argv, io, deps) : runCli(argv, io);
 }

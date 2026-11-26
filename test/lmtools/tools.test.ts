@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { nodeIo } from "../../src/cli/nodeIo";
 import { runCli } from "../../src/cli/revCli";
 import { MAX_RESULT_CHARS, TOOLS, runTool } from "../../src/lmtools/tools";
+import type { ReadOptions } from "../../src/modbus/client";
 import type { LiveDiagnostic, ToolContext } from "../../src/lmtools/tools";
 
 const FIX = resolve(__dirname, "../fixtures");
@@ -24,7 +25,7 @@ const call = async (name: string, input: unknown, c: ToolContext = ctx()) => {
 describe("tool table", () => {
 	it("lists the read tools", () => {
 		const names = TOOLS.filter(t => t.kind === "read").map(t => t.name);
-		expect(names).toEqual(["irite_screens", "irite_widgets", "irite_diagnose", "irite_dbSchema"]);
+		expect(names).toEqual(["irite_screens", "irite_widgets", "irite_diagnose", "irite_dbSchema", "irite_fieldbusMap", "irite_modbusRead"]);
 	});
 	it("rejects unknown tools", async () => {
 		const r = await call("irite_nope", {});
@@ -167,5 +168,55 @@ describe("irite_dbSchema", () => {
 		const r = await call("irite_dbSchema", { rev: join(FIX, "rev", "sample.rev") });
 		expect(r.ok).toBe(true);
 		expect(Array.isArray(r.body.tables)).toBe(true);
+	});
+});
+
+describe("irite_fieldbusMap", () => {
+	const FB = join(FIX, "fieldbus");
+	it("returns the same JSON as rev-cli fieldbus map", async () => {
+		const r = await call("irite_fieldbusMap", { rev: FB });
+		expect(r.ok).toBe(true);
+		expect(r.body).toEqual(cli(["fieldbus", "map", FB]));
+		expect(r.body.ports[0].entries.map((e: any) => e.name)).toEqual(["a", "b"]);
+	});
+	it("passes the manual card config", async () => {
+		const r = await call("irite_fieldbusMap", { rev: FB, swap: "Byte", registerBase: 400001, outputType: "int32", outputSize: 20 });
+		expect(r.body).toEqual(cli(["fieldbus", "map", FB, "--swap", "Byte", "--register-base", "400001", "--output-type", "int32", "--output-size", "20"]));
+	});
+	it("refuses a project outside the workspace and a bad enum", async () => {
+		const out = await call("irite_fieldbusMap", { rev: join(FIX, "..", "..") });
+		expect(out.ok).toBe(false);
+		expect(out.body.error).toContain("outside the open workspace");
+		const bad = await call("irite_fieldbusMap", { rev: FB, swap: "Sideways" });
+		expect(bad.ok).toBe(false);
+		expect(bad.body.error).toContain("swap");
+	});
+});
+
+describe("irite_modbusRead", () => {
+	const seen: ReadOptions[] = [];
+	const c = () => ctx({ modbusRead: async (o) => { seen.push(o); return { ok: true, registers: [0, 5] }; } });
+	it("reads and decodes through the injected reader", async () => {
+		seen.length = 0;
+		const r = await call("irite_modbusRead", { host: "10.0.0.5", address: 400257, count: 2, type: "int32", swap: "None", timeoutMs: 500 }, c());
+		expect(r.ok).toBe(true);
+		expect(r.body).toMatchObject({ ok: true, command: "modbus read", fn: 3, address: 256, registers: [0, 5], values: [5], timeoutMs: 500 });
+		expect(seen).toEqual([{ host: "10.0.0.5", port: 502, unitId: 1, timeoutMs: 500, fn: 3, address: 256, quantity: 2 }]);
+	});
+	it("--map style read of the inferred toMaster range", async () => {
+		const r = await call("irite_modbusRead", { host: "h", map: join(FIX, "fieldbus") }, ctx({ modbusRead: async () => ({ ok: true, registers: [0, 7, 1, 0] }) }));
+		expect(r.ok).toBe(true);
+		expect(r.body.values.map((v: any) => [v.name, v.value])).toEqual([["a", 7], ["b", 65536]]);
+	});
+	it("requires host, reports cli usage errors and device errors, and has no write input", async () => {
+		const noHost = await call("irite_modbusRead", { address: 1, count: 1 }, c());
+		expect([noHost.ok, noHost.body.error]).toEqual([false, 'Missing required property "host"']);
+		const noCount = await call("irite_modbusRead", { host: "h", address: 1 }, c());
+		expect([noCount.ok, noCount.body.error]).toEqual([false, "Missing --count <n>"]);
+		const dev = await call("irite_modbusRead", { host: "h", address: 1, count: 1 }, ctx({ modbusRead: async () => ({ ok: false, error: { kind: "timeout", message: "No response within 2000 ms" } }) }));
+		expect([dev.ok, dev.body.kind]).toEqual([false, "timeout"]);
+		const def = TOOLS.find((t) => t.name === "irite_modbusRead")!;
+		expect(def.kind).toBe("read");
+		expect(Object.keys(def.inputSchema.properties)).not.toContain("value");
 	});
 });

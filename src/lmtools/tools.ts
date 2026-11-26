@@ -11,7 +11,8 @@ import { fieldType } from "../dbschema/fieldTypes";
 import { createDbSchema } from "../dbschema/model";
 import { parseRev } from "../rev";
 import type { CliIo } from "../cli/revCli";
-import { runCli } from "../cli/revCli";
+import { runCli, runCliAsync } from "../cli/revCli";
+import type { ModbusReader } from "../cli/fieldbusCommands";
 import { confine, isInside, resolveTarget } from "./paths";
 import type { PathDeps, ProjectKind } from "./paths";
 import { validateInput } from "./schema";
@@ -39,6 +40,8 @@ export interface ToolContext extends PathDeps {
 	cancelled?(): boolean;
 	/** Current Problems entries (the vscode layer reads `vscode.languages.getDiagnostics()`). */
 	liveDiagnostics?(): LiveDiagnostic[];
+	/** Modbus reader for `irite_modbusRead` (tests inject a fake; defaults to the real TCP client). */
+	modbusRead?: ModbusReader;
 	/** Override of `MAX_RESULT_CHARS` (tests). */
 	maxChars?: number;
 }
@@ -99,7 +102,10 @@ function fit(body: Record<string, unknown>, lists: unknown[][], max: number, too
 }
 
 function cliJson(argv: string[], io: CliIo): { ok: true; body: Record<string, any> } | { ok: false; out: ToolOutput } {
-	const r = runCli(argv, io);
+	return cliResult(runCli(argv, io));
+}
+
+function cliResult(r: { code: number; stdout: string; stderr: string }): { ok: true; body: Record<string, any> } | { ok: false; out: ToolOutput } {
 	if (r.code !== 0) {
 		if (r.stdout.startsWith("{")) {
 			try {
@@ -235,8 +241,99 @@ const dbSchemaTool: ToolDef = {
 	},
 };
 
+const PROJECT_PROP = {
+	type: "string",
+	description:
+		"Path of the iRite project folder (the one with main.src) or of its main.src / main.rev, absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the project of the workspace is used; if there are several, pass it.",
+} as const;
+const SWAP_PROP = { type: "string", enum: ["None", "Byte", "Word", "Both"], description: 'Card "Data Swap": None, Byte, Word or Both.' } as const;
+const CARD_TYPE = ["int16", "int32", "real32"];
+
+/** Project folder for the CLI (it takes a folder or main.src, never main.rev). */
+async function projectDir(rev: unknown, ctx: ToolContext): Promise<{ ok: true; path: string } | { ok: false; out: ToolOutput }> {
+	const t = await resolveTarget(rev as string | undefined, "project", ctx);
+	if (!t.ok) return { ok: false, out: fail(t.error) };
+	return { ok: true, path: t.path.toLowerCase().endsWith(".rev") ? path.dirname(t.path) : t.path };
+}
+
+const fieldbusMapTool: ToolDef = {
+	name: "irite_fieldbusMap",
+	kind: "read",
+	inputSchema: {
+		type: "object",
+		additionalProperties: false,
+		properties: {
+			rev: PROJECT_PROP,
+			swap: SWAP_PROP,
+			registerBase: { type: "integer", minimum: 300001, maximum: 465536, description: "Modicon address of slot 1 of the 1280 -> master image (default 400257 when the code has no 4xxxxx comment)." },
+			outputType: { type: "string", enum: CARD_TYPE, description: "Card output (1280 -> master) element type." },
+			outputSize: { type: "integer", minimum: 0, maximum: 65535, description: "Card output size in registers (unit unconfirmed); only used for bounds warnings." },
+			inputType: { type: "string", enum: CARD_TYPE, description: "Card input (master -> 1280) element type." },
+			inputSize: { type: "integer", minimum: 0, maximum: 65535, description: "Card input size in registers (unit unconfirmed); only used for bounds warnings." },
+		},
+	},
+	async run(input, ctx) {
+		const t = await projectDir(input.rev, ctx);
+		if (!t.ok) return t.out;
+		const argv = ["fieldbus", "map", t.path];
+		const opt = (flag: string, v: unknown) => v === undefined || argv.push(flag, String(v));
+		opt("--swap", input.swap);
+		opt("--register-base", input.registerBase);
+		opt("--output-type", input.outputType);
+		opt("--output-size", input.outputSize);
+		opt("--input-type", input.inputType);
+		opt("--input-size", input.inputSize);
+		const r = cliJson(argv, ctx.io);
+		if (!r.ok) return r.out;
+		const lists = (r.body.ports as Array<{ entries: unknown[] }>).map((p) => p.entries);
+		return fit(r.body, lists, ctx.maxChars ?? MAX_RESULT_CHARS, "irite_fieldbusMap", "Ask for the map of a smaller project.");
+	},
+};
+
+const modbusReadTool: ToolDef = {
+	name: "irite_modbusRead",
+	kind: "read",
+	inputSchema: {
+		type: "object",
+		additionalProperties: false,
+		required: ["host"],
+		properties: {
+			host: { type: "string", minLength: 1, maxLength: 253, description: "IP address or host name of the 1280 (Modbus TCP server)." },
+			port: { type: "integer", minimum: 1, maximum: 65535, description: "TCP port (default 502)." },
+			unit: { type: "integer", minimum: 0, maximum: 255, description: "Modbus unit id (default 1)." },
+			fn: { type: "string", enum: ["3", "4"], description: "Read function: 3 holding registers (default) or 4 input registers. Implied by a Modicon address." },
+			address: { type: "integer", minimum: 0, maximum: 465536, description: "First register: a 0-based protocol address (0..65535) or a Modicon 3xxxxx/4xxxxx register such as 400257 (sets fn). Required unless map is given." },
+			count: { type: "integer", minimum: 1, maximum: 125, description: "Number of 16-bit registers (1..125). Required unless map is given." },
+			timeoutMs: { type: "integer", minimum: 1, maximum: 600000, description: "Timeout in milliseconds (default 2000)." },
+			type: { type: "string", enum: ["int16", "uint16", "int32", "uint32", "real32"], description: "How to decode the registers (default uint16)." },
+			swap: SWAP_PROP,
+			map: { type: "string", description: "Project folder or main.src (inside the workspace): reads the range of the inferred toMaster entries and decodes each by name; replaces address, count and type." },
+		},
+	},
+	async run(input, ctx) {
+		const argv = ["modbus", "read", "--host", String(input.host)];
+		const opt = (flag: string, v: unknown) => v === undefined || argv.push(flag, String(v));
+		opt("--port", input.port);
+		opt("--unit", input.unit);
+		opt("--fn", input.fn);
+		opt("--address", input.address);
+		opt("--count", input.count);
+		opt("--timeout-ms", input.timeoutMs);
+		opt("--type", input.type);
+		opt("--swap", input.swap);
+		if (input.map !== undefined) {
+			const t = await projectDir(input.map, ctx);
+			if (!t.ok) return t.out;
+			argv.push("--map", t.path);
+		}
+		const r = cliResult(await runCliAsync(argv, ctx.io, { modbusRead: ctx.modbusRead }));
+		if (!r.ok) return r.out;
+		return done(r.body);
+	},
+};
+
 /** Registration table: the vscode layer registers one tool per entry. T2 adds the write tools here. */
-export const TOOLS: readonly ToolDef[] = [screensTool, widgetsTool, diagnoseTool, dbSchemaTool, ...WRITE_TOOLS];
+export const TOOLS: readonly ToolDef[] = [screensTool, widgetsTool, diagnoseTool, dbSchemaTool, fieldbusMapTool, modbusReadTool, ...WRITE_TOOLS];
 
 /** Validates the input against the tool schema and runs it. Never throws. */
 export async function runTool(name: string, input: unknown, ctx: ToolContext): Promise<ToolOutput> {

@@ -416,6 +416,168 @@
 				}
 			},
 			{
+				"name": "irite_fieldbusMap",
+				"displayName": "iRite Fieldbus Map",
+				"toolReferenceName": "iriteFieldbusMap",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(circuit-board)",
+				"userDescription": "Show the fieldbus register map inferred from the iRite code (and an optional manual card config).",
+				"modelDescription": "Returns, as JSON, the Modbus/fieldbus image map of an iRite project inferred from its code (GetImage/SetImage/SetImageReal calls, data[slot] assignments, slot constants and 4xxxxx comments): per port the direction (toMaster = 1280 to master, fromMaster), and per entry the name, slot, Modicon register address, register count, value type (int32/real32), source expression, file:line and the evidence (code, constant, comment, cardConfig, assumption). Optional manual card config: swap (None/Byte/Word/Both), registerBase, outputType/outputSize, inputType/inputSize. Read-only. Input: optional rev (project folder or main.src inside the workspace) plus the optional card config.",
+				"tags": [
+					"irite",
+					"fieldbus",
+					"modbus"
+				],
+				"inputSchema": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"rev": {
+							"type": "string",
+							"description": "Path of the iRite project folder (the one with main.src) or of its main.src / main.rev, absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the project of the workspace is used; if there are several, pass it."
+						},
+						"swap": {
+							"type": "string",
+							"enum": [
+								"None",
+								"Byte",
+								"Word",
+								"Both"
+							],
+							"description": "Card \"Data Swap\": None, Byte, Word or Both."
+						},
+						"registerBase": {
+							"type": "integer",
+							"minimum": 300001,
+							"maximum": 465536,
+							"description": "Modicon address of slot 1 of the 1280 -> master image (default 400257 when the code has no 4xxxxx comment)."
+						},
+						"outputType": {
+							"type": "string",
+							"enum": [
+								"int16",
+								"int32",
+								"real32"
+							],
+							"description": "Card output (1280 -> master) element type."
+						},
+						"outputSize": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 65535,
+							"description": "Card output size in registers (unit unconfirmed); only used for bounds warnings."
+						},
+						"inputType": {
+							"type": "string",
+							"enum": [
+								"int16",
+								"int32",
+								"real32"
+							],
+							"description": "Card input (master -> 1280) element type."
+						},
+						"inputSize": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 65535,
+							"description": "Card input size in registers (unit unconfirmed); only used for bounds warnings."
+						}
+					}
+				}
+			},
+			{
+				"name": "irite_modbusRead",
+				"displayName": "iRite Modbus Read",
+				"toolReferenceName": "iriteModbusRead",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(plug)",
+				"userDescription": "Read holding or input registers from a 1280 over Modbus TCP (read only).",
+				"modelDescription": "Reads 16-bit registers from a device over Modbus TCP and returns, as JSON, the raw registers and the values decoded as int16/uint16/int32/uint32/real32 with the chosen swap (None/Byte/Word/Both). READ ONLY: only function codes 3 (holding) and 4 (input) are sent; there is no write. address is a 0-based protocol address or a Modicon 3xxxxx/4xxxxx register (400257 = holding 256). With map (project folder or main.src) it instead reads the range of the toMaster entries inferred by irite_fieldbusMap and decodes each by name. Connects to the given host, so use it only on a device the user named. Input: host (required), optional port (502), unit (1), fn, address, count, timeoutMs (2000), type, swap, map.",
+				"tags": [
+					"irite",
+					"fieldbus",
+					"modbus"
+				],
+				"inputSchema": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": [
+						"host"
+					],
+					"properties": {
+						"host": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 253,
+							"description": "IP address or host name of the 1280 (Modbus TCP server)."
+						},
+						"port": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 65535,
+							"description": "TCP port (default 502)."
+						},
+						"unit": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 255,
+							"description": "Modbus unit id (default 1)."
+						},
+						"fn": {
+							"type": "string",
+							"enum": [
+								"3",
+								"4"
+							],
+							"description": "Read function: 3 holding registers (default) or 4 input registers. Implied by a Modicon address."
+						},
+						"address": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 465536,
+							"description": "First register: a 0-based protocol address (0..65535) or a Modicon 3xxxxx/4xxxxx register such as 400257 (sets fn). Required unless map is given."
+						},
+						"count": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 125,
+							"description": "Number of 16-bit registers (1..125). Required unless map is given."
+						},
+						"timeoutMs": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 600000,
+							"description": "Timeout in milliseconds (default 2000)."
+						},
+						"type": {
+							"type": "string",
+							"enum": [
+								"int16",
+								"uint16",
+								"int32",
+								"uint32",
+								"real32"
+							],
+							"description": "How to decode the registers (default uint16)."
+						},
+						"swap": {
+							"type": "string",
+							"enum": [
+								"None",
+								"Byte",
+								"Word",
+								"Both"
+							],
+							"description": "Card \"Data Swap\": None, Byte, Word or Both."
+						},
+						"map": {
+							"type": "string",
+							"description": "Project folder or main.src (inside the workspace): reads the range of the inferred toMaster entries and decodes each by name; replaces address, count and type."
+						}
+					}
+				}
+			},
+			{
 				"name": "irite_widgetSet",
 				"displayName": "iRite: Set Widget Properties",
 				"toolReferenceName": "iriteWidgetSet",
