@@ -95,12 +95,12 @@ describe('inferFieldbusMap', () => {
 
 	it('card config drives count and base, replacing the assumption; output size is checked', () => {
 		const iri = ['procedure P;', ' data: BusImage;', ' begin', '  data[1] := 1;', '  data[3] := 2;', '  r := SetImage(1, data);', ' end;'].join('\n');
-		const p = inferFieldbusMap(project(iri), { outputType: 'int16', outputSize: 2, registerBase: 400001, swap: 'byte' }).ports[0];
+		const p = inferFieldbusMap(project(iri), { outputType: 'int16', outputSize: 2, registerBase: 400001, swap: 'Byte' }).ports[0];
 		expect(p.entries.map(e => e.registers)).toEqual([{ first: 400001, count: 1 }, { first: 400003, count: 1 }]);
 		expect(p.entries[0].evidence).toContain('cardConfig');
 		expect(p.entries[0].evidence).not.toContain('assumption');
 		expect(p.warnings.join('\n')).toContain('outputSize');
-		expect(p.swap).toBe('byte');
+		expect(p.swap).toBe('Byte');
 	});
 
 	it('no BusImage calls: no ports', () => {

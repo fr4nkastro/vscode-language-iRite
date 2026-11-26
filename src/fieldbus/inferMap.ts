@@ -16,6 +16,7 @@
  * and never guessed; the image layout is the per-slot register count times the slot, so the address is derived,
  * not read from a device.
  */
+import type { SwapMode } from '../modbus/decode';
 import type { IriteConstant, IriteIndexAccess, IriteProjectModel, IriteRoutine } from '../irite';
 
 export type FieldbusApi = 'SetImage' | 'SetImageReal' | 'GetImage' | 'GetImageReal';
@@ -38,7 +39,7 @@ export interface FieldbusCardConfig {
 	/** Size of the master -> 1280 image in 16-bit registers (UNCONFIRMED unit); only used for a bounds warning. */
 	inputSize?: number;
 	/** Byte/word order of the card. Not applied to addresses; echoed on the port map for the decoder (T4/T5). */
-	swap?: 'none' | 'byte' | 'word' | 'byteword';
+	swap?: SwapMode;
 	/** Modicon address of slot 1 of the OUTPUT (toMaster) image, e.g. 400257. Never applied to fromMaster. */
 	registerBase?: number;
 }
