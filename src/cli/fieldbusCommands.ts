@@ -1,24 +1,34 @@
 /**
  * `fieldbus map` and `modbus read` of the headless CLI (pure: no `vscode` import; file IO and the Modbus reader are
  * injected). Both are READ-ONLY: `modbus` has no write subcommand (user decision L2 of
- * `odd/tasks/fieldbus-suite.md`: only FC03/FC04) and `modbus write` is refused as a usage error.
- *   fieldbus map  <projectDir|main.src> [--swap S] [--register-base n] [--output-type t] [--output-size n] [--input-type t] [--input-size n]
+ * `odd/tasks/fieldbus-suite.md`: only FC03/FC04) and `modbus write` is refused as a usage error. `fieldbus map`,
+ * `fieldbus card` and `modbus read` are read-only; `fieldbus set` is the only writer (dry-run by default, shared
+ * protocol of `./writeCore`, plan and validation of `src/rev/fieldbusSave.ts`).
+ *   fieldbus card <file.rev> [--slot n]                         (read-only: every card of the .rev as JSON)
+ *   fieldbus set  <file.rev> --slot n KEY=VALUE... [--write] [--expect-hash h] [--dry-run]   (WRITE, dry-run by default)
+ *   fieldbus map  <projectDir|main.src> [--rev file.rev [--slot n]] [--swap S] [--register-base n] [--output-type t] [--output-size n] [--input-type t] [--input-size n]
  *   modbus read   --host ip [--port 502] [--unit 1] [--fn 3|4] --address n --count n [--timeout-ms 2000] [--type t] [--swap S]
- *   modbus read   --host ip --map <projectDir|main.src> [...]   (range of the inferred toMaster entries, decoded by name)
+ *   modbus read   --host ip --map <projectDir|main.src> [--rev file.rev [--slot n]] [...]   (range of the inferred toMaster entries, decoded by name)
  * Success is JSON on stdout (exit 0); errors are JSON `{ ok:false, command, error }`: 1 not readable / device
  * unreachable or answering with an error, 2 usage.
  */
 import * as path from "node:path";
 import { inferFieldbusMap } from "../fieldbus";
+import { fieldbusCardConfig } from "../fieldbus/cardConfig";
 import type { FieldbusCardConfig, FieldbusEntry, FieldbusInference } from "../fieldbus";
 import { loadIriteProject } from "../irite";
 import { readRegisters } from "../modbus/client";
 import type { ModbusError, ReadOptions, ReadResult } from "../modbus/client";
 import { MAX_QUANTITY } from "../modbus/frame";
+import { parseRev } from "../rev";
+import { readConfigHash } from "../rev/configHash";
+import { fieldbusRaw, fieldbusSettings, fieldbusSpecs, readFieldbusCards } from "../rev/fieldbus";
+import type { FieldbusCard, FieldbusEdit } from "../rev/fieldbus";
+import { FieldbusSaveError, planFieldbusSave } from "../rev/fieldbusSave";
 import { decodeAll, decodeValue, fromModicon, toModicon } from "../modbus/decode";
 import type { DataType, SwapMode } from "../modbus/decode";
 import type { CliIo, CliResult } from "./revCli";
-import { EXIT, usageFailure } from "./writeCore";
+import { EXIT, Refusal, runWriteCommand, sha256, usageFailure } from "./writeCore";
 
 /** The injected Modbus reader (the real one is `readRegisters`; tests pass a fake or a local server). */
 export type ModbusReader = (o: ReadOptions) => Promise<ReadResult>;
@@ -97,21 +107,161 @@ function inferFrom(input: string, io: CliIo, command: string, config: FieldbusCa
 	}
 }
 
-/**
- * Seam for T6b: the card config will also come from the project's `.rev` (`FB.*` keys). Today only the manual
- * options feed it; a `.rev` source must be merged here with the manual options winning.
- */
-function resolveCardConfig(manual: FieldbusCardConfig): FieldbusCardConfig {
-	return manual;
+interface RevCard {
+	slot: number;
+	config: FieldbusCardConfig;
+	warnings: string[];
+}
+
+/** The card of `--rev` (slot given, or the lowest slot with a card) mapped to the inference config. */
+function cardFromRev(revFile: string, slot: number | undefined, io: CliIo, command: string): RevCard | CliResult {
+	const text = io.readText(revFile);
+	if (text === undefined) return json(EXIT.READ, { ok: false, command, error: `Cannot read ${revFile}` });
+	let cards: FieldbusCard[];
+	try {
+		cards = readFieldbusCards(parseRev(text));
+	} catch (e) {
+		return json(EXIT.READ, { ok: false, command, error: `Cannot read ${revFile}: ${e instanceof Error ? e.message : String(e)}` });
+	}
+	const card = slot === undefined ? cards[0] : cards.find((c) => c.slot === slot);
+	if (!card) {
+		const have = cards.map((c) => c.slot).join(", ") || "none";
+		return json(EXIT.READ, { ok: false, command, error: slot === undefined ? `${revFile} has no fieldbus card configuration` : `${revFile} has no fieldbus card in slot ${slot} (slots with a card: ${have})` });
+	}
+	const m = fieldbusCardConfig(card);
+	const warnings = [...m.warnings];
+	if (slot === undefined && cards.length > 1) warnings.push(`${cards.length} slots have a fieldbus card (${cards.map((c) => c.slot).join(", ")}); using slot ${card.slot}, pass --slot to choose`);
+	return { slot: card.slot, config: m.config, warnings };
+}
+
+/** Card config for the inference: the `.rev` card (when `--rev`) with the manual options winning. */
+function resolveCardConfig(manual: FieldbusCardConfig, rev?: RevCard): FieldbusCardConfig {
+	return { ...(rev?.config ?? {}), ...manual };
+}
+
+/** `--rev` / `--slot` options -> the card of the `.rev` (none without `--rev`). */
+function revSource(opts: Opts, io: CliIo, command: string): { rev?: RevCard; revFile?: string } | CliResult | Bad {
+	const revFile = opts.get("--rev");
+	const slot = intOpt(opts, "--slot", 1, 6);
+	if ("error" in slot) return slot;
+	if (revFile === undefined) {
+		return slot.value !== undefined ? { error: "--slot needs --rev <file.rev>" } : {};
+	}
+	const r = cardFromRev(revFile, slot.value, io, command);
+	return "code" in r ? r : { rev: r, revFile };
+}
+
+function describeCard(card: FieldbusCard) {
+	const m = fieldbusCardConfig(card);
+	return {
+		slot: card.slot,
+		hardwareCode: card.hardwareCode ?? null,
+		keySet: card.keySet,
+		keySetSource: card.keySetSource,
+		keys: card.keys.map((k) => ({ key: k.key, value: k.value, line: k.line })),
+		editableKeys: fieldbusSpecs(card.keySet).filter((s) => s.editable).map((s) => s.key),
+		settings: fieldbusSettings(card),
+		config: m.config,
+		sizes: m.sizes,
+		warnings: m.warnings,
+	};
+}
+
+function runCard(args: string[], io: CliIo): CliResult {
+	const command = "fieldbus card";
+	const s = split(args, ["--slot"]);
+	if (typeof s === "string") return usageFailure(command, undefined, s);
+	if (s.positional.length !== 1) return usageFailure(command, undefined, s.positional.length === 0 ? "Missing <file.rev>" : `Unexpected argument "${s.positional[1]}"`);
+	const slot = intOpt(s.opts, "--slot", 1, 6);
+	if ("error" in slot) return usageFailure(command, undefined, slot.error);
+	const file = s.positional[0];
+	const bytes = io.readBinary(file);
+	if (!bytes) return json(EXIT.READ, { ok: false, command, error: `Cannot read ${file}` });
+	let cards: FieldbusCard[];
+	try {
+		cards = readFieldbusCards(parseRev(bytes.toString("utf8")));
+	} catch (e) {
+		return json(EXIT.READ, { ok: false, command, error: `Cannot read ${file}: ${e instanceof Error ? e.message : String(e)}` });
+	}
+	if (slot.value !== undefined) {
+		cards = cards.filter((c) => c.slot === slot.value);
+		if (cards.length === 0) return json(EXIT.READ, { ok: false, command, file, error: `No fieldbus card configuration in slot ${slot.value}` });
+	}
+	return json(EXIT.OK, {
+		ok: true, command, file, fileHash: sha256(bytes), configHash: readConfigHash(bytes.toString("latin1")) ?? null,
+		cards: cards.map(describeCard),
+	});
+}
+
+function runSet(args: string[], io: CliIo): CliResult {
+	const command = "fieldbus set";
+	let write = false;
+	let dryRun = false;
+	let expectHash: string | undefined;
+	let slotText: string | undefined;
+	const positional: string[] = [];
+	for (let i = 0; i < args.length; i++) {
+		const a = args[i];
+		if (a === "--write") write = true;
+		else if (a === "--dry-run") dryRun = true;
+		else if (a === "--expect-hash") {
+			const v = args[++i];
+			if (v === undefined || !/^[0-9a-fA-F]{64}$/.test(v)) return usageFailure(command, undefined, "--expect-hash needs a SHA-256 as 64 hexadecimal characters");
+			expectHash = v;
+		} else if (a === "--slot") {
+			slotText = args[++i];
+			if (slotText === undefined) return usageFailure(command, undefined, "Missing value for --slot");
+		} else if (a.startsWith("--")) return usageFailure(command, undefined, `Unknown option ${a}`);
+		else positional.push(a);
+	}
+	if (write && dryRun) return usageFailure(command, undefined, "--write and --dry-run cannot be used together");
+	const [file, ...pairs] = positional;
+	if (!file) return usageFailure(command, undefined, "Missing <file.rev>");
+	if (slotText === undefined) return usageFailure(command, file, "Missing --slot <n>");
+	if (!/^[1-6]$/.test(slotText)) return usageFailure(command, file, `--slot must be an integer from 1 to 6, got "${slotText}"`);
+	const slot = Number(slotText);
+	if (pairs.length === 0) return usageFailure(command, file, "fieldbus set needs at least one KEY=VALUE");
+	const edits: FieldbusEdit[] = [];
+	for (const p of pairs) {
+		const eq = p.indexOf("=");
+		if (eq < 1) return usageFailure(command, file, `Expected KEY=VALUE, got "${p}"`);
+		edits.push({ slot, key: p.slice(0, eq).toUpperCase(), value: p.slice(eq + 1) });
+	}
+	return runWriteCommand({
+		command, file, write, expectHash, io,
+		plan: (original) => {
+			let before: FieldbusCard | undefined;
+			try {
+				before = readFieldbusCards(parseRev(original.toString("utf8"))).find((c) => c.slot === slot);
+			} catch (e) {
+				throw new Refusal(`Cannot edit the fieldbus card: ${e instanceof Error ? e.message : String(e)}`);
+			}
+			let plan: ReturnType<typeof planFieldbusSave>;
+			try {
+				plan = planFieldbusSave(original, edits);
+			} catch (e) {
+				if (e instanceof FieldbusSaveError) throw new Refusal(e.message);
+				throw e;
+			}
+			if (!plan) return { changes: [], warnings: [] };
+			const changes = plan.changes.map((c) => ({
+				op: "setKey", slot: c.slot, key: c.key, from: (before ? fieldbusRaw(before, c.key) : undefined) ?? null, to: c.value,
+				...(c.derived ? { derived: true } : {}),
+			}));
+			return { bytes: plan.bytes, changes, warnings: [...plan.warnings] };
+		},
+	});
 }
 
 export function runFieldbusCommand(argv: string[], io: CliIo): CliResult {
 	const sub = argv[1];
 	const command = `fieldbus ${sub ?? ""}`.trim();
+	if (sub === "card") return runCard(argv.slice(2), io);
+	if (sub === "set") return runSet(argv.slice(2), io);
 	if (sub !== "map") {
-		return usageFailure(command, undefined, sub ? `Unknown fieldbus subcommand "${sub}" (expected map)` : "Missing fieldbus subcommand (map)");
+		return usageFailure(command, undefined, sub ? `Unknown fieldbus subcommand "${sub}" (expected map, card, set)` : "Missing fieldbus subcommand (map, card, set)");
 	}
-	const s = split(argv.slice(2), ["--swap", "--register-base", "--output-type", "--output-size", "--input-type", "--input-size"]);
+	const s = split(argv.slice(2), ["--swap", "--register-base", "--output-type", "--output-size", "--input-type", "--input-size", "--rev", "--slot"]);
 	if (typeof s === "string") return usageFailure(command, undefined, s);
 	if (s.positional.length !== 1) {
 		return usageFailure(command, undefined, s.positional.length === 0 ? "Missing <projectDir|main.src>" : `Unexpected argument "${s.positional[1]}"`);
@@ -134,10 +284,16 @@ export function runFieldbusCommand(argv: string[], io: CliIo): CliResult {
 		...(inTypeV ? { inputType: inTypeV } : {}),
 		...(inSizeV !== undefined ? { inputSize: inSizeV } : {}),
 	};
-	const config = resolveCardConfig(manual);
+	const src = revSource(s.opts, io, command);
+	if ("error" in src) return usageFailure(command, undefined, src.error);
+	if ("code" in src) return src;
+	const config = resolveCardConfig(manual, src.rev);
 	const r = inferFrom(s.positional[0], io, command, config);
 	if ("code" in r) return r;
-	return json(EXIT.OK, { ok: true, command, project: r.mainSrc, config, ports: r.inference.ports, warnings: r.inference.warnings });
+	return json(EXIT.OK, {
+		ok: true, command, project: r.mainSrc, config, ports: r.inference.ports, warnings: r.inference.warnings,
+		...(src.rev ? { cardSource: { rev: src.revFile, slot: src.rev.slot, warnings: src.rev.warnings } } : {}),
+	});
 }
 
 const modbusFailure = (command: string, e: ModbusError): CliResult => json(EXIT.READ, { ok: false, command, error: e.message, kind: e.kind, ...("code" in e ? { code: e.code } : {}) });
@@ -151,7 +307,7 @@ export async function runModbusCommand(argv: string[], io: CliIo, deps: CliDeps 
 	if (sub !== "read") {
 		return usageFailure(command, undefined, sub ? `Unknown modbus subcommand "${sub}" (expected read)` : "Missing modbus subcommand (read)");
 	}
-	const s = split(argv.slice(2), ["--host", "--port", "--unit", "--fn", "--address", "--count", "--timeout-ms", "--type", "--swap", "--map"]);
+	const s = split(argv.slice(2), ["--host", "--port", "--unit", "--fn", "--address", "--count", "--timeout-ms", "--type", "--swap", "--map", "--rev", "--slot"]);
 	if (typeof s === "string") return usageFailure(command, undefined, s);
 	if (s.positional.length > 0) return usageFailure(command, undefined, `Unexpected argument "${s.positional[0]}"`);
 	const host = s.opts.get("--host");
@@ -173,14 +329,19 @@ export async function runModbusCommand(argv: string[], io: CliIo, deps: CliDeps 
 	const val = <T,>(p: Parsed<T>): T | undefined => ("value" in p ? p.value : undefined);
 	const base = { host, port: val(port) ?? 502, unit: val(unit) ?? 1, timeoutMs: val(timeout) ?? 2000 };
 	const request = { host, port: base.port, unitId: base.unit, timeoutMs: base.timeoutMs };
-	const swapMode = val(swap) ?? "None";
+	let swapMode: SwapMode = val(swap) ?? "None";
 
 	if (mapArg !== undefined) {
 		if (s.opts.has("--address") || s.opts.has("--count") || s.opts.has("--type")) {
 			return usageFailure(command, undefined, "--map cannot be combined with --address, --count or --type");
 		}
-		const r = inferFrom(mapArg, io, command, resolveCardConfig({}));
+		const src = revSource(s.opts, io, command);
+		if ("error" in src) return usageFailure(command, undefined, src.error);
+		if ("code" in src) return src;
+		const r = inferFrom(mapArg, io, command, resolveCardConfig({}, src.rev));
 		if ("code" in r) return r;
+		// The card's data swap decodes the values unless --swap was given.
+		if (val(swap) === undefined && src.rev?.config.swap) swapMode = src.rev.config.swap;
 		const entries: Array<{ entry: FieldbusEntry; first: number }> = [];
 		const skipped: string[] = [];
 		for (const p of r.inference.ports) {
@@ -213,6 +374,9 @@ export async function runModbusCommand(argv: string[], io: CliIo, deps: CliDeps 
 		return json(EXIT.OK, { ok: true, command, ...base, fn: m.fn, address: m.address, modicon: lo, count: hi - lo + 1, swap: swapMode, registers: res.registers, values, skipped });
 	}
 
+	if (s.opts.has("--rev") || s.opts.has("--slot")) {
+		return usageFailure(command, undefined, "--rev and --slot only apply together with --map");
+	}
 	const addrOpt = s.opts.get("--address");
 	if (addrOpt === undefined) return usageFailure(command, undefined, "Missing --address <n> (or --map <projectDir>)");
 	const countV = val(count);

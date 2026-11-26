@@ -60,12 +60,17 @@ export const USAGE = `Usage: rev-cli <command> <file.rev> [options]
   regen-iri <rev> [--write] [--expect-hash h]         Regenerate <rev basename>.iri (main.iri) from the .rev: dry-run reports create / replace / unchanged
                                                       with a line diff; --write backs up (main.iri.bak) and replaces. --expect-hash guards the .iri bytes.
   diagnose <project-dir|file.rev|main.src>            Read-only JSON of the Problems rules: irite-sfc, irite-db-access, widgets (overlap, out-of-bounds)
-  fieldbus map <project-dir|main.src> [--swap None|Byte|Word|Both] [--register-base n] [--output-type int16|int32|real32] [--output-size n]
-               [--input-type int16|int32|real32] [--input-size n]   Register map inferred from the code (+ optional manual card config), as JSON
+  fieldbus card <rev> [--slot n]                      Fieldbus option-card config of the .rev (every slot, or one): keySet, all FB.* keys verbatim, typed settings,
+                                                      mapped card config for the register map, warnings; as JSON
+  fieldbus set <rev> --slot n KEY=VALUE...            Change editable FB.* values of an existing card (enum/range/size rules of Revolution; HARDWARE and
+                                                      missing lines are never touched). Write command: dry-run by default, see below.
+  fieldbus map <project-dir|main.src> [--rev <rev> [--slot n]] [--swap None|Byte|Word|Both] [--register-base n] [--output-type int16|int32|real32] [--output-size n]
+               [--input-type int16|int32|real32] [--input-size n]   Register map inferred from the code (+ card config from --rev, manual options win), as JSON
   modbus read --host <ip> [--port 502] [--unit 1] [--fn 3|4] --address <n> --count <n> [--timeout-ms 2000]
               [--type int16|uint16|int32|uint32|real32] [--swap None|Byte|Word|Both]   Read registers (FC03/FC04) and decode them, as JSON.
               --address is a 0-based protocol address or a Modicon 3xxxxx/4xxxxx register (sets --fn).
-  modbus read --host <ip> --map <project-dir|main.src> [...]   Read the range of the inferred toMaster entries and decode each by name
+  modbus read --host <ip> --map <project-dir|main.src> [--rev <rev> [--slot n]] [...]   Read the range of the inferred toMaster entries and decode each by name
+              (--rev takes the card config, incl. the swap used to decode, from that .rev; --swap wins)
 Database types: 1 Byte, 2 Short Integer, 3 Long Integer, 4 Single Precision Real, 5 Double Precision Real,
 6 Fixed Length String, 7 Variable Length String, 8 DateTime (fields of an unknown type code stay read-only).
 Write commands are DRY-RUN by default and print JSON { ok, command, file, dryRun, fileHash, newHash?, backup?,
@@ -75,7 +80,7 @@ written by widget/db commands; the constant lines that change are listed in "war
 Exit codes: 0 ok, 1 file not readable, 2 usage, 3 validation/refused, 4 stale file, 5 write/backup/readback failure.
 Each widget lists "props": its named properties from the widget catalog (type name in "typeName").
 An explicit --firmware-images directory must contain a usable image cache.
-screens, widgets, render, diagnose, fieldbus map and modbus read are read-only. modbus is READ ONLY: there is no modbus write (it fails with usage error 2); only function codes 3 and 4 are sent.
+screens, widgets, render, diagnose, fieldbus map, fieldbus card and modbus read are read-only. fieldbus set is a write command (same flags and exit codes; main.rev ConfigHash recomputed). modbus is READ ONLY: there is no modbus write (it fails with usage error 2); only function codes 3 and 4 are sent.
 modbus errors (unreachable, timeout, Modbus exception) exit 1 as JSON { ok:false, command, error, kind }.
  regen-iri never writes the .rev, and writes the .iri only with --write.
 diagnose prints { ok, command, project, rev, diagnostics: [{ source, severity, file, line?, message, code? }], counts } and exits 0 even when it finds problems.

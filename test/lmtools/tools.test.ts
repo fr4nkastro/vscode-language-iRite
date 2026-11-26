@@ -25,7 +25,7 @@ const call = async (name: string, input: unknown, c: ToolContext = ctx()) => {
 describe("tool table", () => {
 	it("lists the read tools", () => {
 		const names = TOOLS.filter(t => t.kind === "read").map(t => t.name);
-		expect(names).toEqual(["irite_screens", "irite_widgets", "irite_diagnose", "irite_dbSchema", "irite_fieldbusMap", "irite_modbusRead"]);
+		expect(names).toEqual(["irite_screens", "irite_widgets", "irite_diagnose", "irite_dbSchema", "irite_fieldbusMap", "irite_fieldbusCard", "irite_modbusRead"]);
 	});
 	it("rejects unknown tools", async () => {
 		const r = await call("irite_nope", {});

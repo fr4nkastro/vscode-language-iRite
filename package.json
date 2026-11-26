@@ -172,6 +172,11 @@
 				"description": "Opt-in database schema editor for the project's .rev (backup first)"
 			},
 			{
+				"command": "irite.fieldbus",
+				"title": "iRite: Fieldbus Suite",
+				"description": "Fieldbus card settings, BusImage register map inferred from code, and read-only Modbus TCP client"
+			},
+			{
 				"command": "irite.showErd",
 				"title": "iRite: Show Database Diagram",
 				"description": "Entity-relationship diagram of the iRite databases and the .rev schema (read-only)"
@@ -422,7 +427,7 @@
 				"canBeReferencedInPrompt": true,
 				"icon": "$(circuit-board)",
 				"userDescription": "Show the fieldbus register map inferred from the iRite code (and an optional manual card config).",
-				"modelDescription": "Returns, as JSON, the Modbus/fieldbus image map of an iRite project inferred from its code (GetImage/SetImage/SetImageReal calls, data[slot] assignments, slot constants and 4xxxxx comments): per port the direction (toMaster = 1280 to master, fromMaster), and per entry the name, slot, Modicon register address, register count, value type (int32/real32), source expression, file:line and the evidence (code, constant, comment, cardConfig, assumption). Optional manual card config: swap (None/Byte/Word/Both), registerBase, outputType/outputSize, inputType/inputSize. Read-only. Input: optional rev (project folder or main.src inside the workspace) plus the optional card config.",
+				"modelDescription": "Returns, as JSON, the Modbus/fieldbus image map of an iRite project inferred from its code (GetImage/SetImage/SetImageReal calls, data[slot] assignments, slot constants and 4xxxxx comments): per port the direction (toMaster = 1280 to master, fromMaster), and per entry the name, slot, Modicon register address, register count, value type (int32/real32), source expression, file:line and the evidence (code, constant, comment, cardConfig, assumption). Optional card config from a .rev (cardRev + slot: FB.BYTESWAP and the input/output types of the fieldbus card; the manual inputs win) or manual: swap (None/Byte/Word/Both), registerBase, outputType/outputSize, inputType/inputSize. Read-only. Input: optional rev (project folder or main.src inside the workspace), optional cardRev/slot, plus the optional manual card config.",
 				"tags": [
 					"irite",
 					"fieldbus",
@@ -435,6 +440,16 @@
 						"rev": {
 							"type": "string",
 							"description": "Path of the iRite project folder (the one with main.src) or of its main.src / main.rev, absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the project of the workspace is used; if there are several, pass it."
+						},
+						"cardRev": {
+							"type": "string",
+							"description": "Path of the .rev (or of the project folder with main.rev), inside the workspace, whose fieldbus card configuration (FB.* keys) feeds the map: swap and input/output types. The explicit swap/outputType/... inputs win over it. Optional."
+						},
+						"slot": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 6,
+							"description": "Option-card slot 1..6 whose fieldbus card config is used. Optional: defaults to the lowest slot that has a card."
 						},
 						"swap": {
 							"type": "string",
@@ -486,13 +501,42 @@
 				}
 			},
 			{
+				"name": "irite_fieldbusCard",
+				"displayName": "iRite Fieldbus Card",
+				"toolReferenceName": "iriteFieldbusCard",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(circuit-board)",
+				"userDescription": "Show the fieldbus option-card configuration stored in a .rev (read only).",
+				"modelDescription": "Returns, as JSON, the fieldbus option-card configuration of a .rev for every slot (or one slot) that has FB.* keys: keySet (v308 5 keys or v310 42 keys), every key verbatim with its line, the editable keys, typed settings (data format, byte swap, network, input/output name, type and size, node addresses) and the card config mapped for the register map (swap, input/output types) with warnings, plus the file SHA-256 (fileHash) and ConfigHash. Read-only; use irite_fieldbusSet to change values. Input: optional rev (.rev or project folder inside the workspace) and optional slot 1..6.",
+				"tags": [
+					"irite",
+					"fieldbus"
+				],
+				"inputSchema": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"rev": {
+							"type": "string",
+							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the project of the workspace is used; if there are several, pass it."
+						},
+						"slot": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 6,
+							"description": "Option-card slot 1..6. Optional: defaults to every slot that has a fieldbus card."
+						}
+					}
+				}
+			},
+			{
 				"name": "irite_modbusRead",
 				"displayName": "iRite Modbus Read",
 				"toolReferenceName": "iriteModbusRead",
 				"canBeReferencedInPrompt": true,
 				"icon": "$(plug)",
 				"userDescription": "Read holding or input registers from a 1280 over Modbus TCP (read only).",
-				"modelDescription": "Reads 16-bit registers from a device over Modbus TCP and returns, as JSON, the raw registers and the values decoded as int16/uint16/int32/uint32/real32 with the chosen swap (None/Byte/Word/Both). READ ONLY: only function codes 3 (holding) and 4 (input) are sent; there is no write. address is a 0-based protocol address or a Modicon 3xxxxx/4xxxxx register (400257 = holding 256). With map (project folder or main.src) it instead reads the range of the toMaster entries inferred by irite_fieldbusMap and decodes each by name. Connects to the given host, so use it only on a device the user named. Input: host (required), optional port (502), unit (1), fn, address, count, timeoutMs (2000), type, swap, map.",
+				"modelDescription": "Reads 16-bit registers from a device over Modbus TCP and returns, as JSON, the raw registers and the values decoded as int16/uint16/int32/uint32/real32 with the chosen swap (None/Byte/Word/Both). READ ONLY: only function codes 3 (holding) and 4 (input) are sent; there is no write. address is a 0-based protocol address or a Modicon 3xxxxx/4xxxxx register (400257 = holding 256). With map (project folder or main.src) it instead reads the range of the toMaster entries inferred by irite_fieldbusMap and decodes each by name. Connects to the given host, so use it only on a device the user named. Input: host (required), optional port (502), unit (1), fn, address, count, timeoutMs (2000), type, swap, map, and with map the optional rev/slot (card config from the .rev).",
 				"tags": [
 					"irite",
 					"fieldbus",
@@ -573,6 +617,16 @@
 						"map": {
 							"type": "string",
 							"description": "Project folder or main.src (inside the workspace): reads the range of the inferred toMaster entries and decodes each by name; replaces address, count and type."
+						},
+						"rev": {
+							"type": "string",
+							"description": "Only with map: path of the .rev (or project folder) inside the workspace whose fieldbus card config supplies the swap used for the map and the decoding (an explicit swap wins)."
+						},
+						"slot": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 6,
+							"description": "Option-card slot 1..6 whose fieldbus card config is used. Optional: defaults to the lowest slot that has a card."
 						}
 					}
 				}
@@ -1022,6 +1076,54 @@
 						"table",
 						"field",
 						"to"
+					]
+				}
+			},
+			{
+				"name": "irite_fieldbusSet",
+				"displayName": "iRite: Set Fieldbus Card Settings",
+				"toolReferenceName": "iriteFieldbusSet",
+				"canBeReferencedInPrompt": true,
+				"userDescription": "Change editable fieldbus option-card settings (FB.* keys such as FB.BYTESWAP, FB.INPUT.SIZE) of an existing card slot in the .rev.",
+				"modelDescription": "Change editable fieldbus option-card settings (FB.* keys such as FB.BYTESWAP, FB.INPUT.SIZE) of an existing card slot in the .rev. Values follow Revolution's rules (enums, ranges, size rounding, with warnings); HARDWARE is never edited and keys the card lacks are refused. Read the card first with irite_fieldbusCard. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"tags": [
+					"irite"
+				],
+				"inputSchema": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"rev": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 255,
+							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+						},
+						"apply": {
+							"type": "boolean",
+							"description": "Default false: preview only. True requests a native VS Code confirmation and then applies only if approved."
+						},
+						"slot": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 6,
+							"description": "Option-card slot 1..6 that already has a fieldbus card (see irite_fieldbusCard)."
+						},
+						"fields": {
+							"type": "array",
+							"minItems": 1,
+							"maxItems": 128,
+							"items": {
+								"type": "string",
+								"minLength": 1,
+								"maxLength": 512
+							},
+							"description": "Individual KEY=VALUE strings, e.g. FB.BYTESWAP=WORD. Keys are the editable ones reported by irite_fieldbusCard."
+						}
+					},
+					"required": [
+						"slot",
+						"fields"
 					]
 				}
 			},

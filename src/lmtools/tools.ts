@@ -248,6 +248,11 @@ const PROJECT_PROP = {
 } as const;
 const SWAP_PROP = { type: "string", enum: ["None", "Byte", "Word", "Both"], description: 'Card "Data Swap": None, Byte, Word or Both.' } as const;
 const CARD_TYPE = ["int16", "int32", "real32"];
+const SLOT_PROP = { type: "integer", minimum: 1, maximum: 6, description: "Option-card slot 1..6 whose fieldbus card config is used. Optional: defaults to the lowest slot that has a card." } as const;
+const CARD_REV_PROP = {
+	type: "string",
+	description: "Path of the .rev (or of the project folder with main.rev), inside the workspace, whose fieldbus card configuration (FB.* keys) feeds the map: swap and input/output types. The explicit swap/outputType/... inputs win over it. Optional.",
+} as const;
 
 /** Project folder for the CLI (it takes a folder or main.src, never main.rev). */
 async function projectDir(rev: unknown, ctx: ToolContext): Promise<{ ok: true; path: string } | { ok: false; out: ToolOutput }> {
@@ -264,6 +269,8 @@ const fieldbusMapTool: ToolDef = {
 		additionalProperties: false,
 		properties: {
 			rev: PROJECT_PROP,
+			cardRev: CARD_REV_PROP,
+			slot: SLOT_PROP,
 			swap: SWAP_PROP,
 			registerBase: { type: "integer", minimum: 300001, maximum: 465536, description: "Modicon address of slot 1 of the 1280 -> master image (default 400257 when the code has no 4xxxxx comment)." },
 			outputType: { type: "string", enum: CARD_TYPE, description: "Card output (1280 -> master) element type." },
@@ -277,6 +284,12 @@ const fieldbusMapTool: ToolDef = {
 		if (!t.ok) return t.out;
 		const argv = ["fieldbus", "map", t.path];
 		const opt = (flag: string, v: unknown) => v === undefined || argv.push(flag, String(v));
+		if (input.cardRev !== undefined) {
+			const c = await target({ rev: input.cardRev }, "rev", ctx);
+			if (!c.ok) return c.out;
+			argv.push("--rev", c.path);
+		}
+		opt("--slot", input.slot);
 		opt("--swap", input.swap);
 		opt("--register-base", input.registerBase);
 		opt("--output-type", input.outputType);
@@ -287,6 +300,18 @@ const fieldbusMapTool: ToolDef = {
 		if (!r.ok) return r.out;
 		const lists = (r.body.ports as Array<{ entries: unknown[] }>).map((p) => p.entries);
 		return fit(r.body, lists, ctx.maxChars ?? MAX_RESULT_CHARS, "irite_fieldbusMap", "Ask for the map of a smaller project.");
+	},
+};
+
+const fieldbusCardTool: ToolDef = {
+	name: "irite_fieldbusCard",
+	kind: "read",
+	inputSchema: { type: "object", additionalProperties: false, properties: { rev: REV_PROP, slot: { ...SLOT_PROP, description: "Option-card slot 1..6. Optional: defaults to every slot that has a fieldbus card." } } },
+	async run(input, ctx) {
+		const t = await target(input, "rev", ctx);
+		if (!t.ok) return t.out;
+		const r = cliJson(["fieldbus", "card", t.path, ...(input.slot === undefined ? [] : ["--slot", String(input.slot)])], ctx.io);
+		return r.ok ? done(r.body) : r.out;
 	},
 };
 
@@ -308,6 +333,8 @@ const modbusReadTool: ToolDef = {
 			type: { type: "string", enum: ["int16", "uint16", "int32", "uint32", "real32"], description: "How to decode the registers (default uint16)." },
 			swap: SWAP_PROP,
 			map: { type: "string", description: "Project folder or main.src (inside the workspace): reads the range of the inferred toMaster entries and decodes each by name; replaces address, count and type." },
+			rev: { type: "string", description: "Only with map: path of the .rev (or project folder) inside the workspace whose fieldbus card config supplies the swap used for the map and the decoding (an explicit swap wins)." },
+			slot: SLOT_PROP,
 		},
 	},
 	async run(input, ctx) {
@@ -325,6 +352,14 @@ const modbusReadTool: ToolDef = {
 			const t = await projectDir(input.map, ctx);
 			if (!t.ok) return t.out;
 			argv.push("--map", t.path);
+			if (input.rev !== undefined) {
+				const c = await target({ rev: input.rev }, "rev", ctx);
+				if (!c.ok) return c.out;
+				argv.push("--rev", c.path);
+			}
+			opt("--slot", input.slot);
+		} else if (input.rev !== undefined || input.slot !== undefined) {
+			return fail("rev and slot only apply together with map");
 		}
 		const r = cliResult(await runCliAsync(argv, ctx.io, { modbusRead: ctx.modbusRead }));
 		if (!r.ok) return r.out;
@@ -333,7 +368,7 @@ const modbusReadTool: ToolDef = {
 };
 
 /** Registration table: the vscode layer registers one tool per entry. T2 adds the write tools here. */
-export const TOOLS: readonly ToolDef[] = [screensTool, widgetsTool, diagnoseTool, dbSchemaTool, fieldbusMapTool, modbusReadTool, ...WRITE_TOOLS];
+export const TOOLS: readonly ToolDef[] = [screensTool, widgetsTool, diagnoseTool, dbSchemaTool, fieldbusMapTool, fieldbusCardTool, modbusReadTool, ...WRITE_TOOLS];
 
 /** Validates the input against the tool schema and runs it. Never throws. */
 export async function runTool(name: string, input: unknown, ctx: ToolContext): Promise<ToolOutput> {
