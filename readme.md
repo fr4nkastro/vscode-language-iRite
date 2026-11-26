@@ -10,6 +10,7 @@ Code. It supports:
 -   Compiling
 -   Deployment to Indicator
 -   Opt-in database schema editing with backup and generated `main.iri` hints
+-   **iRite: Fieldbus Suite**: fieldbus card settings, inferred register map and a read-only Modbus TCP client
 -   **iRite: Regenerate main.iri from .rev** (explorer menu on `.rev`, or the button after saving in the editors): regenerates `main.iri` from the `.rev` and keeps a backup
 
 Installation
@@ -218,6 +219,9 @@ Read tools (they never modify anything):
 | `irite_widgets` | `#iriteWidgets` | widgets of one screen (optional `screen`, `panel` 7 or 12) with properties, boxes and overlaps; defaults to the lowest screen and long lists are truncated with a note |
 | `irite_diagnose` | `#iriteDiagnose` | the `rev-cli diagnose` JSON plus the entries that the iRite collections (`irite-sfc`, `irite-db-access`) currently show in the Problems panel |
 | `irite_dbSchema` | `#iriteDbSchema` | database tables and fields (Revolution type names and codes) stored in the `.rev` |
+| `irite_fieldbusMap` | `#iriteFieldbusMap` | fieldbus register map inferred from the code (optionally with the card config of a `.rev` via `cardRev`/`slot`, or manual swap, types and sizes) |
+| `irite_fieldbusCard` | `#iriteFieldbusCard` | fieldbus option-card configuration (`FB.*` keys, typed settings, `fileHash`) of every slot or one `slot` |
+| `irite_modbusRead` | `#iriteModbusRead` | **read-only** Modbus TCP read (FC03/FC04) of a host the user names, raw and decoded; with `map` it reads the inferred `toMaster` range |
 
 Every tool takes an optional `rev` (a `.rev` file or the project folder). Without
 it the tool uses the workspace's `main.rev` next to `main.src`, and asks for `rev`
@@ -231,6 +235,7 @@ entries exist only while the SFC diagram is open.
 - Widgets: `#iriteWidgetSet`, `#iriteWidgetAdd`, `#iriteWidgetRm`.
 - Database: `#iriteDbAddTable`, `#iriteDbRmTable`, `#iriteDbAddField`,
   `#iriteDbSetField`, `#iriteDbRmField`, `#iriteDbMoveField`.
+- Fieldbus card: `#iriteFieldbusSet` (existing `FB.*` values only).
 - Generated aliases and types: `#iriteRegenIri`. No other tool regenerates the `.iri`.
 
 For example, ask `#iriteWidgetSet preview moving widget 12 to x=40 without writing`.
@@ -259,6 +264,11 @@ node rev-cli.js widget add <file.rev> <type> --screen n [field=value...] [--writ
 node rev-cli.js widget rm  <file.rev> <id> [--force] [--write] [--expect-hash <sha256>]
 node rev-cli.js regen-iri <file.rev> [--write] [--expect-hash <sha256>]
 node rev-cli.js diagnose <project-dir|file.rev|main.src>
+node rev-cli.js fieldbus card <file.rev> [--slot n]
+node rev-cli.js fieldbus set <file.rev> --slot n KEY=VALUE... [--write] [--expect-hash <sha256>]
+node rev-cli.js fieldbus map <project-dir|main.src> [--rev <file.rev> [--slot n]] [--swap None|Byte|Word|Both] [--register-base n] [--output-type t] [--output-size n] [--input-type t] [--input-size n]
+node rev-cli.js modbus read --host <ip> [--port 502] [--unit 1] [--fn 3|4] --address <n> --count <n> [--timeout-ms 2000] [--type int16|uint16|int32|uint32|real32] [--swap None|Byte|Word|Both]
+node rev-cli.js modbus read --host <ip> --map <project-dir|main.src> [--rev <file.rev> [--slot n]]
 ```
 
 `screens` and `widgets` print JSON (type name, named properties `props`, boxes,
@@ -357,6 +367,48 @@ errors are `{ "ok": false, "command", "file", "fileHash"?, "error", ... }`
 | 3 | validation error or refusal (unknown field or id, out of range, bad alias, referenced widget without `--force`); nothing written |
 | 4 | stale file (`--expect-hash` mismatch, or the file changed while planning); nothing written |
 | 5 | I/O failure while backing up, writing or reading back (the message names the backup) |
+
+### Fieldbus Suite
+
+Run **iRite: Fieldbus Suite** for a project containing `main.src`. One panel
+shows, for the 1280's fieldbus option card:
+
+-   **Card settings** read from the project's `.rev` (`FB.*#<slot>` lines, per
+    option-card slot 1..6): data format, byte swap, network, input/output name,
+    type and size, node addresses. Revolution v308 files carry 5 keys, v309/v310
+    files 42 (15 editable). A `.rev` with no fieldbus card has no `FB.*` lines;
+    the map still works from the code.
+-   **Register map** inferred from the iRite code (`GetImage`, `SetImage`,
+    `GetImageReal`, `SetImageReal`, `data[<const>] := expr`, slot constants and
+    `-- 4xxxxx` comments) plus the card config (swap, input/output type and
+    size). Per entry: name, direction (to master / from master), slot, Modicon
+    register address and count, data type, source `file:line` and where each fact
+    came from (code, constant, comment, card config, assumption). The register
+    base is an inference and can be overridden. Card **size units are
+    UNCONFIRMED** (the map reads them as 16-bit registers and only uses them for a
+    bounds warning).
+-   **Live Modbus TCP** (host, port 502, unit id and timeout configurable; read
+    once or poll): decodes the inferred entries, or any address range, as
+    int16/uint16/int32/uint32/real32 next to the raw registers. **Swap** modes
+    `None`, `Byte` (bytes inside each register), `Word` (register order) and `Both`
+    can be chosen to diagnose a wrong swap. The client is **read only**: only
+    function codes 3 (holding) and 4 (input) are sent and nothing is ever written
+    to the device. It has no runtime dependency.
+
+The card editor is **opt-in**. Enable editing, change values (checked with
+Revolution's enums, ranges and size rounding; adjusted values come with a
+warning), apply them and **Save**: it asks for confirmation, copies the `.rev` to
+`main.rev.bak` (a timestamped name when it exists), refuses a stale file,
+recomputes `ConfigHash`, writes atomically and validates the readback. Only
+existing editable `FB.*#<slot>` values change: `HARDWARE` is never edited and
+cards or keys are never added or removed. `main.iri` is not touched (Revolution
+generates nothing for fieldbus). **Unverified:** that Revolution opens an edited
+file and that a 1280 loads it; open it in Revolution and keep the backup.
+Reference: `docs/rev-format.md` "Fieldbus".
+
+The same features are available headless (`rev-cli fieldbus card|set|map`,
+`modbus read`, above; `fieldbus set` follows the write-command safety rules,
+dry-run by default) and as Copilot Chat tools. `modbus` has no write command.
 
 ### Database schema editor (opt-in)
 

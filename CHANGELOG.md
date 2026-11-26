@@ -1,6 +1,12 @@
 ChangeLog
 =========
 
+#### Unreleased
+- New **iRite: Fieldbus Suite** (`irite.fieldbus`): one panel with the fieldbus option-card settings of the `.rev` (`FB.*#<slot>`, v308 5 keys / v309-v310 42 keys), the BusImage register map inferred from the iRite code (`GetImage`/`SetImage`/`GetImageReal`/`SetImageReal`, `data[<const>] := expr`, slot constants, `-- 4xxxxx` comments, plus the card swap/types) and a live Modbus TCP client. The client is **read only**: only function codes 3 and 4 are ever sent; nothing is written to the device. Values are decoded as int16/uint16/int32/uint32/real32 with swap None/Byte/Word/Both next to the raw registers. No runtime dependency (own client on Node `net`).
+- The card editor is opt-in: edits are applied to a draft and **Save** confirms, backs up the `.rev`, refuses a stale file, patches only existing editable `FB.*#<slot>` values (never `HARDWARE`, never adds or removes a card), recomputes `ConfigHash`, writes atomically and validates the readback. Enums, ranges and the size rounding follow the Revolution designer model (`docs/rev-format.md` "Fieldbus"). Unverified in Revolution and on a 1280; the unit of the card size fields (registers vs bytes) is UNCONFIRMED.
+- `rev-cli fieldbus map`, `fieldbus card`, `fieldbus set` and `modbus read`; `fieldbus set` is a write command (dry-run by default, `--write`, `--expect-hash`, same exit codes as the other write commands). `modbus` has no write: any other subcommand is a usage error (exit 2). Modbus failures (unreachable, timeout, exception) exit 1 as JSON.
+- New Language Model tools `irite_fieldbusMap`, `irite_fieldbusCard`, `irite_modbusRead` (read) and `irite_fieldbusSet` (write: preview by default, separate native confirmation per apply). `irite_modbusRead` connects to the host the caller names and only sends FC03/FC04.
+- Parser (internal): optional constant comments, array types and index accesses in the project model; existing fields are unchanged.
 #### 2.15.0
 - **Minimum VS Code is now 1.95** (`engines.vscode` and `@types/vscode` raised from 1.85); older builds will not install this version.
 - New Language Model tools for Copilot Chat agent mode and other in-IDE agents (read side): `irite_screens`, `irite_widgets`, `irite_diagnose` and `irite_dbSchema`, referenced with `#iriteScreens`, `#iriteWidgets`, `#iriteDiagnose`, `#iriteDbSchema`. They reuse the headless CLI core, accept only paths inside the open workspace folders, and `irite_diagnose` also returns the live entries of the `irite-sfc` and `irite-db-access` Problems collections.

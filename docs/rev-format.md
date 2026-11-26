@@ -475,6 +475,17 @@ Revolution emits nothing for fieldbus: `Indicator.GenerateIncludeFile` only asks
 - Validate exactly: enum tokens, int ranges, string lengths, IP regex, size rules per type (round up to multiple, clamp), names 1–32, no `,`/CR/LF in any value is a conservative extension (the `Config` line is `key=value` and Revolution does not escape).
 - Recompute `ConfigHash` on save (section 2). Unverified in Revolution and on the 1280 until checked manually.
 
+### Extension behavior
+
+Implemented in `src/rev/fieldbus.ts` and `src/rev/fieldbusSave.ts`; reachable from `iRite: Fieldbus Suite`, `rev-cli fieldbus card|set` and the `irite_fieldbusCard|Set` tools.
+
+- Only slots that already have `FB.*#<slot>` lines are read or edited. Only the editable rows (1-15 of the v310 table; the v308 keys) are patched, as `KEY#slot=value` values; read-only keys are kept verbatim. `HARDWARE` is never edited and no card or key line is added or removed.
+- Values are validated against the tables above (enum tokens, ranges, IPv4, names 1..32, per-type size rule). A normalized value (size rounded up to a multiple, clamped) is returned with a warning, not silently.
+- Save: backup first, stale-file refusal, atomic write, `ConfigHash` recomputed, readback validation. Unverified in Revolution and on the 1280.
+- Swap tokens are `NONE|WORD|BYTE|BOTH` in the file; the extension, CLI and tools use `None|Word|Byte|Both` for the same modes.
+- The register map takes the `*.SIZE` fields as 16-bit registers: the unit is UNCONFIRMED (the map only uses it for a bounds warning). The register base (`400257 + 2*(slot-1)` in the aura fixture) is an observation, not a Revolution fact; it can be overridden (`--register-base`).
+- The live Modbus client only reads (FC03/FC04).
+
 ## 8. Other facts
 
 - Maximum 1000 widgets per file (UI); ids up to 999 load. A screen number is 1..99. `[IL]`.
