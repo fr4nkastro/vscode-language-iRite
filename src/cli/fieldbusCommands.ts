@@ -2,10 +2,11 @@
  * `fieldbus map` and `modbus read` of the headless CLI (pure: no `vscode` import; file IO and the Modbus reader are
  * injected). Both are READ-ONLY: `modbus` has no write subcommand (user decision L2 of
  * `odd/tasks/fieldbus-suite.md`: only FC03/FC04) and `modbus write` is refused as a usage error. `fieldbus map`,
- * `fieldbus card` and `modbus read` are read-only; `fieldbus set` is the only writer (dry-run by default, shared
- * protocol of `./writeCore`, plan and validation of `src/rev/fieldbusSave.ts`).
+ * `fieldbus card` and `modbus read` are read-only; `fieldbus set` and `fieldbus add-card` are the writers (dry-run by default,
+ * shared protocol of `./writeCore`, plans and validation of `src/rev/fieldbusSave.ts` and `fieldbusAdd.ts`).
  *   fieldbus card <file.rev> [--slot n]                         (read-only: every card of the .rev as JSON)
  *   fieldbus set  <file.rev> --slot n KEY=VALUE... [--write] [--expect-hash h] [--dry-run]   (WRITE, dry-run by default)
+ *   fieldbus add-card <file.rev> --slot n [--write] [--expect-hash h] [--dry-run]   (WRITE, dry-run by default; slot with HARDWARE code 0 only)
  *   fieldbus map  <projectDir|main.src> [--rev file.rev [--slot n]] [--swap S] [--register-base n] [--output-type t] [--output-size n] [--input-type t] [--input-size n]
  *   modbus read   --host ip [--port 502] [--unit 1] [--fn 3|4] --address n --count n [--timeout-ms 2000] [--type t] [--swap S]
  *   modbus read   --host ip --map <projectDir|main.src> [--rev file.rev [--slot n]] [...]   (range of the inferred toMaster entries, decoded by name)
@@ -24,6 +25,7 @@ import { parseRev } from "../rev";
 import { readConfigHash } from "../rev/configHash";
 import { fieldbusRaw, fieldbusSettings, fieldbusSpecs, readFieldbusCards } from "../rev/fieldbus";
 import type { FieldbusCard, FieldbusEdit } from "../rev/fieldbus";
+import { planAddFieldbusCard } from "../rev/fieldbusAdd";
 import { FieldbusSaveError, planFieldbusSave } from "../rev/fieldbusSave";
 import { decodeAll, decodeValue, fromModicon, toModicon } from "../modbus/decode";
 import type { DataType, SwapMode } from "../modbus/decode";
@@ -253,13 +255,64 @@ function runSet(args: string[], io: CliIo): CliResult {
 	});
 }
 
+function runAddCard(args: string[], io: CliIo): CliResult {
+	const command = "fieldbus add-card";
+	let write = false;
+	let dryRun = false;
+	let expectHash: string | undefined;
+	let slotText: string | undefined;
+	const positional: string[] = [];
+	for (let i = 0; i < args.length; i++) {
+		const a = args[i];
+		if (a === "--write") write = true;
+		else if (a === "--dry-run") dryRun = true;
+		else if (a === "--expect-hash") {
+			const v = args[++i];
+			if (v === undefined || !/^[0-9a-fA-F]{64}$/.test(v)) return usageFailure(command, undefined, "--expect-hash needs a SHA-256 as 64 hexadecimal characters");
+			expectHash = v;
+		} else if (a === "--slot") {
+			slotText = args[++i];
+			if (slotText === undefined) return usageFailure(command, undefined, "Missing value for --slot");
+		} else if (a.startsWith("--")) return usageFailure(command, undefined, `Unknown option ${a}`);
+		else positional.push(a);
+	}
+	if (write && dryRun) return usageFailure(command, undefined, "--write and --dry-run cannot be used together");
+	const [file, ...extra] = positional;
+	if (!file) return usageFailure(command, undefined, "Missing <file.rev>");
+	if (extra.length > 0) return usageFailure(command, file, `Unexpected argument "${extra[0]}"`);
+	if (slotText === undefined) return usageFailure(command, file, "Missing --slot <n>");
+	if (!/^[1-6]$/.test(slotText)) return usageFailure(command, file, `--slot must be an integer from 1 to 6, got "${slotText}"`);
+	const slot = Number(slotText);
+	return runWriteCommand({
+		command, file, write, expectHash, io,
+		plan: (original) => {
+			let plan: ReturnType<typeof planAddFieldbusCard>;
+			try {
+				plan = planAddFieldbusCard(original.toString("latin1"), slot);
+			} catch (e) {
+				if (e instanceof FieldbusSaveError) throw new Refusal(e.message);
+				throw e;
+			}
+			return {
+				bytes: plan.bytes,
+				changes: [
+					{ op: "setHardware", slot, from: 0, to: 8 },
+					{ op: "addCard", slot, keySet: plan.keySet, keys: plan.inserted },
+				],
+				warnings: [`Slot ${slot} of HARDWARE becomes Fieldbus (8) and the whole default ${plan.keySet} FB.* block is written; read-only keys keep model defaults until Revolution reads them from the card. Revolution and 1280 acceptance is UNVERIFIED.`],
+			};
+		},
+	});
+}
+
 export function runFieldbusCommand(argv: string[], io: CliIo): CliResult {
 	const sub = argv[1];
 	const command = `fieldbus ${sub ?? ""}`.trim();
 	if (sub === "card") return runCard(argv.slice(2), io);
 	if (sub === "set") return runSet(argv.slice(2), io);
+	if (sub === "add-card") return runAddCard(argv.slice(2), io);
 	if (sub !== "map") {
-		return usageFailure(command, undefined, sub ? `Unknown fieldbus subcommand "${sub}" (expected map, card, set)` : "Missing fieldbus subcommand (map, card, set)");
+		return usageFailure(command, undefined, sub ? `Unknown fieldbus subcommand "${sub}" (expected map, card, set, add-card)` : "Missing fieldbus subcommand (map, card, set, add-card)");
 	}
 	const s = split(argv.slice(2), ["--swap", "--register-base", "--output-type", "--output-size", "--input-type", "--input-size", "--rev", "--slot"]);
 	if (typeof s === "string") return usageFailure(command, undefined, s);

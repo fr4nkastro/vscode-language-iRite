@@ -477,9 +477,10 @@ Revolution emits nothing for fieldbus: `Indicator.GenerateIncludeFile` only asks
 
 ### Extension behavior
 
-Implemented in `src/rev/fieldbus.ts` and `src/rev/fieldbusSave.ts`; reachable from `iRite: Fieldbus Suite`, `rev-cli fieldbus card|set` and the `irite_fieldbusCard|Set` tools.
+Implemented in `src/rev/fieldbus.ts` and `src/rev/fieldbusSave.ts`; reachable from `iRite: Fieldbus Suite`, `rev-cli fieldbus card|set|add-card` and the `irite_fieldbusCard|Set|AddCard` tools. Adding a card lives in `src/rev/fieldbusAdd.ts`.
 
-- Only slots that already have `FB.*#<slot>` lines are read or edited. Only the editable rows (1-15 of the v310 table; the v308 keys) are patched, as `KEY#slot=value` values; read-only keys are kept verbatim. `HARDWARE` is never edited and no card or key line is added or removed.
+- Only slots that already have `FB.*#<slot>` lines are read or edited. Only the editable rows (1-15 of the v310 table; the v308 keys) are patched, as `KEY#slot=value` values; read-only keys are kept verbatim. `fieldbus set` never edits `HARDWARE` and adds or removes no card or key line.
+- **Add card** (`planAddFieldbusCard`, panel button, `rev-cli fieldbus add-card`, `irite_fieldbusAddCard`): only for a slot whose `HARDWARE` value is 0; it becomes 8 and the whole default block of the file's key set (from `ChildAssembly`: v309+ 42 keys, otherwise the 5 v308 keys) is inserted in model order, in ascending slot order among existing `FB.*` blocks, otherwise after the last `EDP.*`/`IQUBE.UPDATE*` line and before the first `STRM.*` line (fallbacks: only `STRM.*` -> right before it; only comm ports -> right after the last; neither -> right after `HARDWARE`, UNCONFIRMED). A non-zero slot, a missing/malformed/duplicate `HARDWARE` line or leftover `FB.*#<slot>` lines are refused with an explanation. Every other byte is kept, `ConfigHash` recomputed, same save protocol as below. The inserted read-only keys carry the model defaults (what Revolution writes for a card never read from the device). Unverified in Revolution and on a 1280.
 - Values are validated against the tables above (enum tokens, ranges, IPv4, names 1..32, per-type size rule). A normalized value (size rounded up to a multiple, clamped) is returned with a warning, not silently.
 - Save: backup first, stale-file refusal, atomic write, `ConfigHash` recomputed, readback validation. Unverified in Revolution and on the 1280.
 - Swap tokens are `NONE|WORD|BYTE|BOTH` in the file; the extension, CLI and tools use `None|Word|Byte|Both` for the same modes.

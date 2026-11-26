@@ -38,8 +38,8 @@ describe("cli: fieldbus map", () => {
 			const r = runCli(["fieldbus", ...args], io);
 			return [r.code, parse(r).error];
 		};
-		expect(msg([])).toEqual([2, "Missing fieldbus subcommand (map, card, set)"]);
-		expect(msg(["nope"])).toEqual([2, 'Unknown fieldbus subcommand "nope" (expected map, card, set)']);
+		expect(msg([])).toEqual([2, "Missing fieldbus subcommand (map, card, set, add-card)"]);
+		expect(msg(["nope"])).toEqual([2, 'Unknown fieldbus subcommand "nope" (expected map, card, set, add-card)']);
 		expect(msg(["map"])).toEqual([2, "Missing <projectDir|main.src>"]);
 		expect(msg(["map", FB, "--swap", "Sideways"])).toEqual([2, '--swap must be one of None, Byte, Word, Both, got "Sideways"']);
 		expect(msg(["map", FB, "--bogus", "1"])).toEqual([2, "Unknown option --bogus"]);

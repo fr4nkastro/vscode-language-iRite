@@ -235,7 +235,7 @@ entries exist only while the SFC diagram is open.
 - Widgets: `#iriteWidgetSet`, `#iriteWidgetAdd`, `#iriteWidgetRm`.
 - Database: `#iriteDbAddTable`, `#iriteDbRmTable`, `#iriteDbAddField`,
   `#iriteDbSetField`, `#iriteDbRmField`, `#iriteDbMoveField`.
-- Fieldbus card: `#iriteFieldbusSet` (existing `FB.*` values only).
+- Fieldbus card: `#iriteFieldbusSet` (existing `FB.*` values only), `#iriteFieldbusAddCard` (adds a card to a free option slot).
 - Generated aliases and types: `#iriteRegenIri`. No other tool regenerates the `.iri`.
 
 For example, ask `#iriteWidgetSet preview moving widget 12 to x=40 without writing`.
@@ -266,6 +266,7 @@ node rev-cli.js regen-iri <file.rev> [--write] [--expect-hash <sha256>]
 node rev-cli.js diagnose <project-dir|file.rev|main.src>
 node rev-cli.js fieldbus card <file.rev> [--slot n]
 node rev-cli.js fieldbus set <file.rev> --slot n KEY=VALUE... [--write] [--expect-hash <sha256>]
+node rev-cli.js fieldbus add-card <file.rev> --slot n [--write] [--expect-hash <sha256>]
 node rev-cli.js fieldbus map <project-dir|main.src> [--rev <file.rev> [--slot n]] [--swap None|Byte|Word|Both] [--register-base n] [--output-type t] [--output-size n] [--input-type t] [--input-size n]
 node rev-cli.js modbus read --host <ip> [--port 502] [--unit 1] [--fn 3|4] --address <n> --count <n> [--timeout-ms 2000] [--type int16|uint16|int32|uint32|real32] [--swap None|Byte|Word|Both]
 node rev-cli.js modbus read --host <ip> --map <project-dir|main.src> [--rev <file.rev> [--slot n]]
@@ -377,7 +378,8 @@ shows, for the 1280's fieldbus option card:
     option-card slot 1..6): data format, byte swap, network, input/output name,
     type and size, node addresses. Revolution v308 files carry 5 keys, v309/v310
     files 42 (15 editable). A `.rev` with no fieldbus card has no `FB.*` lines;
-    the map still works from the code.
+    the map still works from the code and the panel offers **Add fieldbus card**
+    (below).
 -   **Register map** inferred from the iRite code (`GetImage`, `SetImage`,
     `GetImageReal`, `SetImageReal`, `data[<const>] := expr`, slot constants and
     `-- 4xxxxx` comments) plus the card config (swap, input/output type and
@@ -400,13 +402,24 @@ Revolution's enums, ranges and size rounding; adjusted values come with a
 warning), apply them and **Save**: it asks for confirmation, copies the `.rev` to
 `main.rev.bak` (a timestamped name when it exists), refuses a stale file,
 recomputes `ConfigHash`, writes atomically and validates the readback. Only
-existing editable `FB.*#<slot>` values change: `HARDWARE` is never edited and
-cards or keys are never added or removed. `main.iri` is not touched (Revolution
+existing editable `FB.*#<slot>` values change: Save never edits `HARDWARE` and
+never adds or removes keys or cards (that is the separate **Add fieldbus card**
+action below). `main.iri` is not touched (Revolution
 generates nothing for fieldbus). **Unverified:** that Revolution opens an edited
 file and that a 1280 loads it; open it in Revolution and keep the backup.
+**Add fieldbus card.** When the `.rev` has no card (or to use a further slot), pick a
+free option slot (`HARDWARE` value 0; slots that hold another card are never
+offered or replaced) and press **Add fieldbus card**. After a confirmation that
+lists the change, the slot's `HARDWARE` value becomes Fieldbus (8) and the whole
+default `FB.*#<slot>` block of the file's key set is written (5 keys for
+v308, 42 for v309/v310; after the comm-port lines, before `STRM.*`), with the same
+backup, stale-file refusal, `ConfigHash` recomputation and readback as the
+editor. Then edit the new card as usual. **Unverified** in Revolution and on a
+1280, like every write.
+
 Reference: `docs/rev-format.md` "Fieldbus".
 
-The same features are available headless (`rev-cli fieldbus card|set|map`,
+The same features are available headless (`rev-cli fieldbus card|set|add-card|map`,
 `modbus read`, above; `fieldbus set` follows the write-command safety rules,
 dry-run by default) and as Copilot Chat tools. `modbus` has no write command.
 

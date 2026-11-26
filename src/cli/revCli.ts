@@ -64,6 +64,8 @@ export const USAGE = `Usage: rev-cli <command> <file.rev> [options]
                                                       mapped card config for the register map, warnings; as JSON
   fieldbus set <rev> --slot n KEY=VALUE...            Change editable FB.* values of an existing card (enum/range/size rules of Revolution; HARDWARE and
                                                       missing lines are never touched). Write command: dry-run by default, see below.
+  fieldbus add-card <rev> --slot n                    Add a fieldbus card to a free option slot (HARDWARE code 0): slot set to Fieldbus (8) and the whole default
+                                                      FB.* block of the file's key set written. Never replaces a card. Write command: dry-run by default, see below.
   fieldbus map <project-dir|main.src> [--rev <rev> [--slot n]] [--swap None|Byte|Word|Both] [--register-base n] [--output-type int16|int32|real32] [--output-size n]
                [--input-type int16|int32|real32] [--input-size n]   Register map inferred from the code (+ card config from --rev, manual options win), as JSON
   modbus read --host <ip> [--port 502] [--unit 1] [--fn 3|4] --address <n> --count <n> [--timeout-ms 2000]
@@ -80,7 +82,7 @@ written by widget/db commands; the constant lines that change are listed in "war
 Exit codes: 0 ok, 1 file not readable, 2 usage, 3 validation/refused, 4 stale file, 5 write/backup/readback failure.
 Each widget lists "props": its named properties from the widget catalog (type name in "typeName").
 An explicit --firmware-images directory must contain a usable image cache.
-screens, widgets, render, diagnose, fieldbus map, fieldbus card and modbus read are read-only. fieldbus set is a write command (same flags and exit codes; main.rev ConfigHash recomputed). modbus is READ ONLY: there is no modbus write (it fails with usage error 2); only function codes 3 and 4 are sent.
+screens, widgets, render, diagnose, fieldbus map, fieldbus card and modbus read are read-only. fieldbus set and fieldbus add-card are write commands (same flags and exit codes; main.rev ConfigHash recomputed). modbus is READ ONLY: there is no modbus write (it fails with usage error 2); only function codes 3 and 4 are sent.
 modbus errors (unreachable, timeout, Modbus exception) exit 1 as JSON { ok:false, command, error, kind }.
  regen-iri never writes the .rev, and writes the .iri only with --write.
 diagnose prints { ok, command, project, rev, diagnostics: [{ source, severity, file, line?, message, code? }], counts } and exits 0 even when it finds problems.

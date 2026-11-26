@@ -13,6 +13,7 @@ import { parseRev } from '../rev';
 import { readConfigHash } from '../rev/configHash';
 import { checkFieldbusEdits, readFieldbusCards } from '../rev/fieldbus';
 import type { FieldbusEdit } from '../rev/fieldbus';
+import { saveFieldbusAddCard } from '../rev/fieldbusAdd';
 import { atomicFieldbusWrite, saveFieldbus } from '../rev/fieldbusSave';
 import { renderFieldbusHtml } from '../fieldbusview/html';
 import { decodeLiveEntries, esc, liveRange, renderLive, resolveManualRange } from '../fieldbusview/live';
@@ -25,6 +26,7 @@ import { locateMainSrc, readText } from './locateProject';
 
 const VIEW_TYPE = 'irite.fieldbus';
 const SAVE_LABEL = 'Save and keep a backup';
+const ADD_LABEL = 'Add card and keep a backup';
 
 class FieldbusPanel {
 	private static panels = new Map<string, FieldbusPanel>();
@@ -100,6 +102,7 @@ class FieldbusPanel {
 				cspSource: this.panel.webview.cspSource,
 				nonce: crypto.randomBytes(16).toString('base64'),
 				title: `Fieldbus Suite: ${path.basename(path.dirname(this.mainSrc))}`,
+				addCardBlocked: this.addCardBlocked(),
 			});
 		} catch (e) {
 			this.panel.webview.html = '<!DOCTYPE html><html><body>Could not render the Fieldbus Suite.</body></html>';
@@ -120,6 +123,7 @@ class FieldbusPanel {
 			case 'setEditing': this.editing = msg.editing && !!this.view?.selected; if (!msg.editing) this.staged = undefined; return;
 			case 'apply': return this.apply(msg);
 			case 'save': return this.save();
+			case 'addCard': return this.addCard(msg.slot);
 			case 'stop': this.stopPoll(); return;
 			case 'readOnce': this.stopPoll(); await this.readEntries(msg); return;
 			case 'poll': this.startPoll(msg); return;
@@ -194,6 +198,56 @@ class FieldbusPanel {
 			const message = e instanceof Error ? e.message : String(e);
 			void vscode.window.showErrorMessage(`iRite: ${message}`);
 			this.editReply(`<p class="err">${esc(message)}</p>`, false);
+		}
+	}
+
+	// ---- add a card (S7) --------------------------------------------------------------------------------------
+
+	/** Why a card cannot be added now (no readable .rev, or no single write target), else undefined. */
+	private addCardBlocked(): string | undefined {
+		if (!this.bytes) return 'there is no readable .rev next to main.src';
+		if (!this.writable || this.writable !== this.target) return this.ambiguous ? 'several .rev files make the write target ambiguous' : 'there is no .rev to write';
+		return undefined;
+	}
+
+	private addReply(html: string): void {
+		this.post({ type: 'addResult', html });
+	}
+
+	private async addCard(slot: number): Promise<void> {
+		const target = this.writable;
+		const original = this.bytes;
+		const blocked = this.addCardBlocked();
+		if (this.busy || !target || !original || blocked) return this.addReply(`<p class="err">${esc(blocked ?? 'Busy or nothing to save; try again.')}.</p>`);
+		if (this.staged) return this.addReply('<p class="err">Save or discard the staged card edits first.</p>');
+		this.busy = true;
+		let backup = '';
+		try {
+			const cards = await saveFieldbusAddCard(original, slot, {
+				read: () => fs.readFileSync(target),
+				confirm: async () => (await vscode.window.showWarningMessage(`Add a fieldbus card in slot ${slot} of ${path.basename(target)}?`, {
+					modal: true,
+					detail: `The HARDWARE value of slot ${slot} is set from 0 to Fieldbus (8) and the whole default FB.* block of this file is written, in Revolution's order. A backup is made first and ConfigHash is recomputed; no other line changes. This is unverified in Revolution and on a 1280: open the file in Revolution and test on an indicator.`,
+				}, ADD_LABEL)) === ADD_LABEL,
+				backup: () => { backup = backupPath(target, fs.existsSync, new Date()); fs.copyFileSync(target, backup, fs.constants.COPYFILE_EXCL); },
+				write: next => {
+					const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${crypto.randomBytes(16).toString('hex')}.tmp`);
+					atomicFieldbusWrite(target, temporary, next, {
+						writeTemp: (file, data) => fs.writeFileSync(file, data, { flag: 'wx', mode: fs.statSync(target).mode }),
+						rename: (from, to) => fs.renameSync(from, to),
+					});
+				},
+			}, { expectedConfigHash: readConfigHash(original.toString('latin1')) });
+			this.busy = false;
+			if (!cards) return this.addReply('<p>Nothing was written.</p>');
+			void vscode.window.showInformationMessage(`iRite: fieldbus card added in slot ${slot}. Backup: ${path.basename(backup)}. Unverified in Revolution/1280: check it there.`);
+			this.slot = slot;
+			this.render();
+		} catch (e) {
+			this.busy = false;
+			const message = e instanceof Error ? e.message : String(e);
+			void vscode.window.showErrorMessage(`iRite: ${message}`);
+			this.addReply(`<p class="err">${esc(message)}</p>`);
 		}
 	}
 

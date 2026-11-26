@@ -4,6 +4,7 @@ import type { FieldbusInference } from '../fieldbus';
 import type { IriteProjectModel } from '../irite';
 import type { RevModel } from '../rev';
 import { fieldbusRaw, fieldbusSpecs, readFieldbusCards } from '../rev/fieldbus';
+import { freeHardwareSlots } from '../rev/fieldbusAdd';
 import type { FieldbusCard, FieldKind } from '../rev/fieldbus';
 import type { SwapMode } from '../modbus/decode';
 
@@ -33,6 +34,8 @@ export interface CardView {
 export interface FieldbusView {
 	cards: { slot: number; keySet: string }[];
 	selected?: CardView;
+	/** Option slots whose `HARDWARE` code is 0 (a card can be added there); empty without a .rev or a valid HARDWARE line. */
+	freeSlots: number[];
 	map: FieldbusInference;
 	/** Swap mapped from the selected card (`None|Byte|Word|Both`). */
 	configSwap?: SwapMode;
@@ -73,6 +76,7 @@ export function buildFieldbusView(project: IriteProjectModel, rev: RevModel | un
 	const view: FieldbusView = {
 		cards: cards.map(c => ({ slot: c.slot, keySet: c.keySet })),
 		map,
+		freeSlots: rev ? freeHardwareSlots(rev) : [],
 		configWarnings: mapping?.warnings ?? [],
 		defaultHost: ip && ip !== '0.0.0.0' ? ip : '',
 	};

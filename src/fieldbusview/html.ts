@@ -8,6 +8,8 @@ export interface FieldbusHtmlOptions {
 	nonce: string;
 	cspSource: string;
 	title?: string;
+	/** Why a card cannot be added (no single writable .rev); the add control is replaced by this text. */
+	addCardBlocked?: string;
 }
 
 const UNVERIFIED = 'Saving edits the .rev (backup first, ConfigHash recomputed) and is unverified in Revolution and on a 1280: open the file in Revolution and test on an indicator before relying on it.';
@@ -26,9 +28,23 @@ function fieldRow(f: FieldView): string {
 	return `<tr class="${f.editable ? '' : 'greyed'}"><td><code>${esc(f.key)}</code></td><td>${control}</td><td class="muted">${esc(range)}${note}</td></tr>`;
 }
 
-function cardSection(v: FieldbusView): string {
+const ADD_NOTE = 'Adds the card as Revolution does: the chosen slot of HARDWARE is set to Fieldbus (8) and the whole default FB.* block of this file is written. It asks for confirmation, backs up the .rev and recomputes ConfigHash. Unverified in Revolution and on a 1280: open the file in Revolution and test on an indicator.';
+
+/** Free-slot selector + Add button (only slots whose HARDWARE code is 0); explanations when none or blocked. */
+function addCardControl(v: FieldbusView, o: FieldbusHtmlOptions): string {
+	if (o.addCardBlocked) {
+		return `<p class="warn">Adding a card is unavailable: ${esc(o.addCardBlocked)}.</p>`;
+	}
+	if (v.freeSlots.length === 0) {
+		return '<p class="warn">No free option slot: every slot of HARDWARE already holds a card, or the .rev has no HARDWARE line with six slots. A card cannot be added.</p>';
+	}
+	const opts = v.freeSlots.map(s => `<option value="${s}">Slot ${s}</option>`).join('');
+	return `<div id="addCardBox"><p><label>Free option slot <select id="addSlot">${opts}</select></label> <button id="addCard">Add fieldbus card</button></p><p class="muted">${esc(ADD_NOTE)}</p><div id="addMsg" role="status"></div></div>`;
+}
+
+function cardSection(v: FieldbusView, o: FieldbusHtmlOptions): string {
 	if (!v.selected) {
-		return `<section id="card"><h2>Card configuration</h2><p>This .rev has no FB lines: Revolution writes no <code>FB.*</code> lines until a fieldbus card is configured (the slot in <code>HARDWARE</code> set to Fieldbus). There is nothing to show and editing is unavailable.</p></section>`;
+		return `<section id="card"><h2>Card configuration</h2><p>This .rev has no FB lines: Revolution writes no <code>FB.*</code> lines until a fieldbus card is configured (the slot in <code>HARDWARE</code> set to Fieldbus). Add one to configure it here.</p>${addCardControl(v, o)}</section>`;
 	}
 	const c: CardView = v.selected;
 	const slots = v.cards.map(x => `<option value="${x.slot}"${x.slot === c.slot ? ' selected' : ''}>Slot ${x.slot} (${esc(x.keySet)})</option>`).join('');
@@ -36,7 +52,8 @@ function cardSection(v: FieldbusView): string {
 <p><label>Slot <select id="slotSelect">${slots}</select></label> <label><input type="checkbox" id="editToggle"> Edit</label> <button id="apply" disabled>Apply</button> <button id="save" disabled>Save</button></p>
 <p class="warn">${esc(UNVERIFIED)}</p>
 <div id="editMsg" role="status"></div>
-<table><thead><tr><th>Key</th><th>Value</th><th>Range</th></tr></thead><tbody>${c.fields.map(fieldRow).join('')}${c.unknownKeys.map(k => `<tr class="greyed"><td><code>${esc(k.key)}</code></td><td><span class="ro">${esc(k.value)}</span></td><td class="muted">unknown key (read-only)</td></tr>`).join('')}</tbody></table></section>`;
+<table><thead><tr><th>Key</th><th>Value</th><th>Range</th></tr></thead><tbody>${c.fields.map(fieldRow).join('')}${c.unknownKeys.map(k => `<tr class="greyed"><td><code>${esc(k.key)}</code></td><td><span class="ro">${esc(k.value)}</span></td><td class="muted">unknown key (read-only)</td></tr>`).join('')}</tbody></table>
+<details><summary>Add another fieldbus card</summary>${addCardControl(v, o)}</details></section>`;
 }
 
 const EVIDENCE: Record<string, string> = { code: 'code', constant: 'constant', comment: 'comment', cardConfig: 'card', assumption: 'assumed' };
@@ -86,6 +103,7 @@ if ($('apply')) $('apply').addEventListener('click', () => {
   send({type:'apply', slot:Number($('slotSelect').value), edits});
 });
 if ($('save')) $('save').addEventListener('click', () => send({type:'save'}));
+if ($('addCard')) $('addCard').addEventListener('click', () => { $('addMsg').textContent = 'Waiting for confirmation...'; send({type:'addCard', slot:Number($('addSlot').value)}); });
 document.addEventListener('click', e => {
   const t = e.target;
   if (!(t instanceof HTMLElement)) return;
@@ -100,11 +118,12 @@ window.addEventListener('message', e => {
   const m = e.data;
   if (!m || typeof m !== 'object') return;
   if (m.type === 'live') $('liveResult').innerHTML = m.html;
+  else if (m.type === 'addResult') { if ($('addMsg')) $('addMsg').innerHTML = m.html; }
   else if (m.type === 'editResult') { $('editMsg').innerHTML = m.html; $('save').disabled = !m.canSave; }
 });`;
 
 export function renderFieldbusHtml(view: FieldbusView, o: FieldbusHtmlOptions): string {
 	const n = esc(o.nonce);
 	const csp = `default-src 'none'; style-src 'nonce-${n}'; script-src 'nonce-${n}'`;
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${esc(o.title ?? 'iRite: Fieldbus Suite')}</title><style nonce="${n}">${STYLE}</style></head><body><h1>${esc(o.title ?? 'iRite: Fieldbus Suite')}</h1>${cardSection(view)}${mapSection(view)}${liveSection(view)}<script nonce="${n}">${SCRIPT}</script></body></html>`;
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${esc(o.title ?? 'iRite: Fieldbus Suite')}</title><style nonce="${n}">${STYLE}</style></head><body><h1>${esc(o.title ?? 'iRite: Fieldbus Suite')}</h1>${cardSection(view, o)}${mapSection(view)}${liveSection(view)}<script nonce="${n}">${SCRIPT}</script></body></html>`;
 }

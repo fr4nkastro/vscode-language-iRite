@@ -11,7 +11,7 @@
  * cannot be parsed becomes the multiple). Normalization is returned together with a warning, never silent.
  *
  * Writing lives in `./fieldbusSave` (patch of existing `FB.*#<slot>` values only; no card is added or removed and
- * `HARDWARE` is never touched).
+ * `HARDWARE` is never touched); adding a card to a free slot lives in `./fieldbusAdd`.
  */
 import type { RevModel } from "./index";
 
@@ -135,6 +135,11 @@ function detectKeySet(keys: readonly string[], childAssembly: string | undefined
 		return { keySet: Number(v[1]) >= 309 ? "v310" : "v308", source: "childAssembly" };
 	}
 	return { keySet: "v308", source: "default" };
+}
+
+/** Key set a file of this `ChildAssembly` uses (`v309+` -> `v310`, otherwise `v308`), as `readFieldbusCards` falls back to. */
+export function fieldbusKeySetFor(childAssembly: string | undefined): FieldbusKeySet {
+	return detectKeySet([], childAssembly).keySet;
 }
 
 /** Every slot of the `.rev` that carries `FB.*#<slot>` lines (slot 1..6), ascending. */

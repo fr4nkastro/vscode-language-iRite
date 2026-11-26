@@ -28,6 +28,7 @@ export type FieldbusMessage =
 	| { type: 'setEditing'; editing: boolean }
 	| { type: 'apply'; slot: number; edits: { key: string; value: string }[] }
 	| { type: 'save' }
+	| { type: 'addCard'; slot: number }
 	| { type: 'stop' }
 	| ({ type: 'readOnce' } & LiveParams)
 	| ({ type: 'poll'; intervalMs: number } & LiveParams)
@@ -57,6 +58,7 @@ export function parseFieldbusMessage(raw: unknown): FieldbusMessage | undefined 
 	const m = raw as Record<string, unknown>;
 	switch (m.type) {
 		case 'save': return onlyKeys(m, ['type']) ? { type: 'save' } : undefined;
+		case 'addCard': return onlyKeys(m, ['type', 'slot']) && int(m.slot, 1, 6) ? { type: 'addCard', slot: m.slot } : undefined;
 		case 'stop': return onlyKeys(m, ['type']) ? { type: 'stop' } : undefined;
 		case 'setEditing': return onlyKeys(m, ['type', 'editing']) && typeof m.editing === 'boolean' ? { type: 'setEditing', editing: m.editing } : undefined;
 		case 'selectSlot': return onlyKeys(m, ['type', 'slot']) && int(m.slot, 1, 6) ? { type: 'selectSlot', slot: m.slot } : undefined;

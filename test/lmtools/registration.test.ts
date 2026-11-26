@@ -42,7 +42,7 @@ beforeEach(() => {
 	host.register.mockReturnValue({ dispose() {} });
 	const subscriptions: never[] = [];
 	registerLmTools({ subscriptions } as never);
-	expect(subscriptions).toHaveLength(18);
+	expect(subscriptions).toHaveLength(19);
 });
 
 describe("VS Code Copilot tool adapter", () => {
