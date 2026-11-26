@@ -1,4 +1,4 @@
-import type { IriteCall, IriteField, IriteFileModel, IriteInclude, IriteRoutine } from './model';
+import type { IriteCall, IriteConstant, IriteField, IriteFileModel, IriteIndexAccess, IriteInclude, IriteRoutine } from './model';
 import { joinTokens, tokenize, type Token } from './tokenizer';
 
 /** Words that are never call targets / bare routine references. */
@@ -216,11 +216,30 @@ class Parser {
 			}
 			this.model.enums.push({ file: this.file, line: start.line, name: name.text, members });
 		} else if (kind?.lower === 'array') {
-			this.skipStatement(); // array types are not modelled
+			this.noteArrayType(name, this.i);
+			this.skipStatement();
 		} else {
 			this.diag(start.line, `Unsupported type declaration "${name.text}"`);
 			this.skipStatement();
 		}
+	}
+
+	/** Records `array[bounds] of Elem` where tokens[at] is the `array` word (best effort, silent when malformed). */
+	private noteArrayType(name: Token, at: number): void {
+		if (this.tokens[at + 1]?.text !== '[') {
+			return;
+		}
+		const close = this.find(']', at + 2, true);
+		if (close === -1) {
+			return;
+		}
+		const semi = this.find(';', close, true);
+		const end = semi === -1 ? this.tokens.length : semi;
+		const elem = this.tokens[close + 1]?.lower === 'of' ? joinTokens(this.tokens.slice(close + 2, end)) : '';
+		(this.model.arrayTypes ??= []).push({
+			file: this.file, line: name.line, name: name.text,
+			bounds: joinTokens(this.tokens.slice(at + 2, close)), elementType: elem,
+		});
 	}
 
 	private varOrConstant(): void {
@@ -230,13 +249,18 @@ class Parser {
 		if (this.is('constant', 2)) {
 			const assign = this.find(':=', this.i, true);
 			if (assign !== -1 && assign < end) {
-				this.model.constants.push({
+				const constant: IriteConstant = {
 					file: this.file,
 					line: name.line,
 					name: name.text,
 					type: joinTokens(this.tokens.slice(this.i + 3, assign)),
 					value: joinTokens(this.tokens.slice(assign + 1, end)),
-				});
+				};
+				const comment = semi === -1 ? undefined : this.trailingComment(this.tokens[semi].end);
+				if (comment) {
+					constant.comment = comment;
+				}
+				this.model.constants.push(constant);
 			} else {
 				this.diag(name.line, `Malformed constant "${name.text}"`);
 			}
@@ -244,6 +268,17 @@ class Parser {
 		} else {
 			this.skipStatement(); // global variable
 		}
+	}
+
+	/** Text of a `-- comment` that follows `from` on the same line, trimmed; undefined when none. */
+	private trailingComment(from: number): string | undefined {
+		let nl = this.text.indexOf(String.fromCharCode(10), from);
+		if (nl === -1) {
+			nl = this.text.length;
+		}
+		const m = /^--(.*)$/.exec(this.text.slice(from, nl).trim());
+		const c = m?.[1].trim();
+		return c ? c : undefined;
 	}
 
 	private parseParams(open: number, close: number): IriteField[] {
@@ -434,6 +469,9 @@ class Parser {
 				this.noteIdRef(routine, t);
 				this.noteLiteralAssign(routine, k);
 			}
+			if (next?.text === '[' && prev?.text !== '.') {
+				this.noteIndexAccess(routine, k);
+			}
 			if (next?.text === '(') {
 				const close = this.matchParen(k + 1);
 				const args = close === -1 ? [] : splitArgs(this.tokens.slice(k + 2, close));
@@ -446,6 +484,52 @@ class Parser {
 				routine.calls.push({ callee: t.text, args: [], line: t.line, conditions: [...conditions], parameterless: true });
 			}
 		}
+	}
+
+	/** Records `arr[idx] := v` (write) or another use of `arr[idx]` (read) for the array name at token index k. */
+	private noteIndexAccess(routine: IriteRoutine, k: number): void {
+		const t = this.tokens[k];
+		const close = this.find(']', k + 2, true);
+		if (close === -1) {
+			return;
+		}
+		const index = joinTokens(this.tokens.slice(k + 2, close));
+		const stmtEnd = (from: number): number => {
+			const semi = this.find(';', from);
+			return semi === -1 ? this.tokens.length : semi;
+		};
+		const access: IriteIndexAccess = { array: t.text, index, line: t.line, write: false };
+		const rhs = (from: number): void => {
+			const end = stmtEnd(from);
+			if (end > from) {
+				access.value = joinTokens(this.tokens.slice(from, end));
+				const last = this.tokens[end - 1].line;
+				if (last > t.line) {
+					access.endLine = last;
+				}
+			}
+		};
+		if (this.tokens[close + 1]?.text === ':=') {
+			access.write = true;
+			rhs(close + 2);
+		} else {
+			let s = k;
+			while (s > 0 && !['then', 'loop', 'begin', 'else', ';'].includes(this.tokens[s - 1].lower)) {
+				s--;
+			}
+			let j = s;
+			if (this.tokens[j]?.kind === 'id') {
+				j++;
+				while (this.tokens[j]?.text === '.' && this.tokens[j + 1]?.kind === 'id') {
+					j += 2;
+				}
+				if (this.tokens[j]?.text === ':=' && j < k) {
+					access.target = joinTokens(this.tokens.slice(s, j)).replace(/\s+/g, '');
+					rhs(j + 1);
+				}
+			}
+		}
+		(routine.indexAccesses ??= []).push(access);
 	}
 
 	/** Records one identifier use per name and line. */

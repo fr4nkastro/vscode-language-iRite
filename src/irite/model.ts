@@ -31,6 +31,31 @@ export interface IriteConstant extends Located {
 	name: string;
 	type: string;
 	value: string;
+	/** Trailing `-- ...` comment on the line where the declaration ends (additive; absent when none). */
+	comment?: string;
+}
+
+/** `type T is array[bounds] of E;` (additive; bounds kept as written, e.g. `32` or `1..N`). */
+export interface IriteArrayType extends Located {
+	name: string;
+	bounds: string;
+	elementType: string;
+}
+
+/** `arr[index] := value;` (write) or any other use of `arr[index]` (read) inside a routine body. */
+export interface IriteIndexAccess {
+	/** Array identifier as written. */
+	array: string;
+	/** Index expression text (whitespace-normalized). */
+	index: string;
+	line: number;
+	/** Last line of the statement when it spans several lines. */
+	endLine?: number;
+	write: boolean;
+	/** Write: right-hand side. Read: right-hand side of the enclosing `lhs := ...` statement, when there is one. */
+	value?: string;
+	/** Read only: dotted left-hand side of the enclosing assignment, when there is one. */
+	target?: string;
 }
 
 export interface IriteCall {
@@ -77,6 +102,8 @@ export interface IriteRoutine extends Located {
 	idRefs?: IriteIdRef[];
 	/** Numeric literal assignments in the body (additive; absent on hand-built routines). */
 	literalAssigns?: IriteLiteralAssign[];
+	/** `arr[index]` accesses in the body (additive; absent when none). */
+	indexAccesses?: IriteIndexAccess[];
 	/** Declaration without a body (forward/external). */
 	forward?: boolean;
 }
@@ -102,6 +129,8 @@ export interface IriteFileModel {
 	constants: IriteConstant[];
 	routines: IriteRoutine[];
 	diagnostics: IriteDiagnostic[];
+	/** Array type declarations (additive; absent when none). */
+	arrayTypes?: IriteArrayType[];
 }
 
 export interface IriteProjectModel {
@@ -114,4 +143,6 @@ export interface IriteProjectModel {
 	constants: IriteConstant[];
 	routines: IriteRoutine[];
 	diagnostics: IriteDiagnostic[];
+	/** Array type declarations (additive; absent when none). */
+	arrayTypes?: IriteArrayType[];
 }
