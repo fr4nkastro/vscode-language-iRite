@@ -1,12 +1,13 @@
 /** View model of the Fieldbus Suite panel: card (S1) + inferred map (S2/S3). Pure, no `vscode` import. */
-import { fieldbusCardConfig, inferFieldbusMap } from '../fieldbus';
-import type { FieldbusInference } from '../fieldbus';
+import { compareSizeWithMap, fieldbusCardConfig, inferFieldbusMap } from '../fieldbus';
+import type { FieldbusInference, FieldbusMessage, FieldbusSizeInterpretation, SizeComparison } from '../fieldbus';
 import type { IriteProjectModel } from '../irite';
 import type { RevModel } from '../rev';
 import { fieldbusRaw, fieldbusSpecs, readFieldbusCards } from '../rev/fieldbus';
 import { freeHardwareSlots } from '../rev/fieldbusAdd';
 import type { FieldbusCard, FieldKind } from '../rev/fieldbus';
 import type { SwapMode } from '../modbus/decode';
+import { liveRange } from './live';
 
 export interface FieldView {
 	key: string;
@@ -40,6 +41,14 @@ export interface FieldbusView {
 	/** Swap mapped from the selected card (`None|Byte|Word|Both`). */
 	configSwap?: SwapMode;
 	configWarnings: string[];
+	/** Messages of the selected card (warnings and info: size unit, interpretations); empty without a card. */
+	cardMessages: FieldbusMessage[];
+	/** Both readings of each side's stored size (never picks one). */
+	sizeInterpretations: FieldbusSizeInterpretation[];
+	/** Each reading against the inferred span of the port map of the matching direction. */
+	sizeVsMap: SizeComparison[];
+	/** Modicon address of the first inferred toMaster register, to prefill the probe base. */
+	probeBase?: number;
 	/** `FB.NETWORK.IPADDRESS` of the selected card when set and not 0.0.0.0, else ''. */
 	defaultHost: string;
 	/** Raw `ConfigHash` header of the file, shown for reference. */
@@ -78,9 +87,14 @@ export function buildFieldbusView(project: IriteProjectModel, rev: RevModel | un
 		map,
 		freeSlots: rev ? freeHardwareSlots(rev) : [],
 		configWarnings: mapping?.warnings ?? [],
+		cardMessages: mapping?.messages ?? [],
+		sizeInterpretations: mapping?.sizeInterpretations ?? [],
+		sizeVsMap: map.ports.flatMap(p => compareSizeWithMap(mapping?.sizeInterpretations ?? [], p)),
 		defaultHost: ip && ip !== '0.0.0.0' ? ip : '',
 	};
 	if (selected) view.selected = selected;
+	const base = liveRange(map)?.modicon;
+	if (base !== undefined) view.probeBase = base;
 	if (mapping?.config.swap) view.configSwap = mapping.config.swap;
 	if (rev?.header.configHash !== undefined) view.configHash = rev.header.configHash;
 	return view;

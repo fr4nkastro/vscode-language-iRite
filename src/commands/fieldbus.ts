@@ -9,6 +9,7 @@ import { projectSource } from '../erd/erdEditSession';
 import { loadIriteProject } from '../irite';
 import type { IriteProjectModel } from '../irite';
 import { readRegisters } from '../modbus/client';
+import { ProbeError, planProbe, runProbe } from '../modbus/probe';
 import { parseRev } from '../rev';
 import { readConfigHash } from '../rev/configHash';
 import { checkFieldbusEdits, readFieldbusCards } from '../rev/fieldbus';
@@ -19,6 +20,8 @@ import { renderFieldbusHtml } from '../fieldbusview/html';
 import { decodeLiveEntries, esc, liveRange, renderLive, resolveManualRange } from '../fieldbusview/live';
 import type { LiveState } from '../fieldbusview/live';
 import { parseFieldbusMessage } from '../fieldbusview/messages';
+import { renderProbe } from '../fieldbusview/probeView';
+import type { ProbeState } from '../fieldbusview/probeView';
 import type { FieldbusMessage, LiveParams } from '../fieldbusview/messages';
 import { buildFieldbusView } from '../fieldbusview/model';
 import { buildFieldbusLabels, renderRevPicker, renderRevPickerInner , explicitRevArg } from '../fieldbusview/revPicker';
@@ -36,6 +39,8 @@ class FieldbusPanel {
 	private refreshTimer: NodeJS.Timeout | undefined;
 	private pollTimer: NodeJS.Timeout | undefined;
 	private pollGeneration = 0;
+	private polling = false;
+	private probing = false;
 	private project: IriteProjectModel | undefined;
 	private view: FieldbusView | undefined;
 	private target: string | undefined;
@@ -174,6 +179,7 @@ class FieldbusPanel {
 			case 'readOnce': this.stopPoll(); await this.readEntries(msg); return;
 			case 'poll': this.startPoll(msg); return;
 			case 'readRange': this.stopPoll(); await this.readRange(msg); return;
+			case 'probeSize': return this.probeSize(msg);
 		}
 	}
 
@@ -324,13 +330,34 @@ class FieldbusPanel {
 		if (regs) this.postLive({ kind: 'range', startAddress: r.address, registers: regs, valueType: m.valueType, swap: m.swap ?? this.view?.configSwap ?? 'None', at: new Date().toLocaleTimeString() });
 	}
 
+	/** Read-only size-unit probe (S5, issue #28): FC03/FC04 reads only; the result is shown, never saved. Refused while a poll runs. */
+	private async probeSize(m: Extract<FieldbusMessage, { type: 'probeSize' }>): Promise<void> {
+		const reply = (s: ProbeState): void => this.post({ type: 'probeResult', html: renderProbe(s) });
+		if (this.polling) return reply({ kind: 'error', message: 'A poll is running: stop it before probing the size unit.' });
+		if (this.probing) return reply({ kind: 'error', message: 'A probe is already running.' });
+		const base = resolveManualRange({ fn: m.fn, addressMode: m.addressMode, address: m.base, count: 1 });
+		if ('error' in base) return reply({ kind: 'error', message: base.error });
+		this.probing = true;
+		try {
+			const plan = planProbe({ base: base.address, fn: m.fn, type: m.valueType, size: m.size });
+			const result = await runProbe(plan, readRegisters, { host: m.host, port: m.port, unitId: m.unitId, timeoutMs: m.timeoutMs });
+			reply({ kind: 'result', side: m.side, result });
+		} catch (e) {
+			reply({ kind: 'error', message: e instanceof ProbeError || e instanceof Error ? e.message : String(e) });
+		} finally {
+			this.probing = false;
+		}
+	}
+
 	private startPoll(m: Extract<FieldbusMessage, { type: 'poll' }>): void {
 		this.stopPoll();
+		this.polling = true;
+		this.post({ type: 'pollState', running: true });
 		const generation = this.pollGeneration;
 		const tick = async (): Promise<void> => {
 			const ok = await this.readEntries(m);
 			if (this.disposed || generation !== this.pollGeneration) return;
-			if (!ok) { this.pollGeneration++; return; } // an error stops the poll; the error stays visible
+			if (!ok) { this.pollGeneration++; this.polling = false; this.post({ type: 'pollState', running: false }); return; } // an error stops the poll; the error stays visible
 			this.pollTimer = setTimeout(() => { void tick(); }, m.intervalMs);
 		};
 		void tick();
@@ -340,6 +367,7 @@ class FieldbusPanel {
 		this.pollGeneration++;
 		clearTimeout(this.pollTimer);
 		this.pollTimer = undefined;
+		if (this.polling) { this.polling = false; this.post({ type: 'pollState', running: false }); }
 	}
 }
 

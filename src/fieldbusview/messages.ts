@@ -1,5 +1,7 @@
 /** Webview -> host message validation for the Fieldbus Suite panel. Pure. Only reads exist on the Modbus side. */
 import type { DataType, SwapMode } from '../modbus/decode';
+import { PROBE_TYPES } from '../modbus/probe';
+import type { ProbeType } from '../modbus/probe';
 import { parseSelectRevMessage } from '../revselect/revSelection';
 
 export const POLL_MIN_MS = 250;
@@ -23,6 +25,22 @@ export interface RangeParams {
 	valueType: DataType;
 }
 
+/** Read-only probe of the card size unit (issue #28 S5); swap does not apply. */
+export interface ProbeParams {
+	host: string;
+	port: number;
+	unitId: number;
+	timeoutMs: number;
+	side: 'input' | 'output';
+	fn: 3 | 4;
+	addressMode: 'modicon' | 'zero';
+	/** Image base: Modicon (400001..) or 0-based protocol address. */
+	base: number;
+	valueType: ProbeType;
+	/** The raw `FB.*.SIZE`. */
+	size: number;
+}
+
 export type FieldbusMessage =
 	| { type: 'open'; file: string; line: number }
 	| { type: 'selectSlot'; slot: number }
@@ -34,7 +52,8 @@ export type FieldbusMessage =
 	| { type: 'stop' }
 	| ({ type: 'readOnce' } & LiveParams)
 	| ({ type: 'poll'; intervalMs: number } & LiveParams)
-	| ({ type: 'readRange' } & LiveParams & RangeParams);
+	| ({ type: 'readRange' } & LiveParams & RangeParams)
+	| ({ type: 'probeSize' } & ProbeParams);
 
 const int = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min && v <= max;
 const SWAPS: readonly string[] = ['None', 'Byte', 'Word', 'Both'];
@@ -87,6 +106,13 @@ export function parseFieldbusMessage(raw: unknown): FieldbusMessage | undefined 
 			const p = onlyKeys(m, ['type', 'intervalMs', ...LIVE_KEYS]) ? liveParams(m) : undefined;
 			if (!p || !int(m.intervalMs, POLL_MIN_MS, POLL_MAX_MS)) return;
 			return { type: 'poll', intervalMs: m.intervalMs, ...p };
+		}
+		case 'probeSize': {
+			const p = onlyKeys(m, ['type', 'side', 'fn', 'addressMode', 'base', 'valueType', 'size', 'host', 'port', 'unitId', 'timeoutMs']) ? liveParams(m) : undefined;
+			if (!p || (m.side !== 'input' && m.side !== 'output') || (m.fn !== 3 && m.fn !== 4) || (m.addressMode !== 'modicon' && m.addressMode !== 'zero')) return;
+			if (!int(m.base, 0, 999999) || (m.addressMode === 'zero' && m.base > 65535) || !int(m.size, 1, 65535)) return;
+			if (typeof m.valueType !== 'string' || !(PROBE_TYPES as readonly string[]).includes(m.valueType)) return;
+			return { type: 'probeSize', host: p.host, port: p.port, unitId: p.unitId, timeoutMs: p.timeoutMs, side: m.side, fn: m.fn, addressMode: m.addressMode, base: m.base, valueType: m.valueType as ProbeType, size: m.size };
 		}
 		case 'readRange': {
 			const p = onlyKeys(m, ['type', 'fn', 'addressMode', 'address', 'count', 'valueType', ...LIVE_KEYS]) ? liveParams(m) : undefined;

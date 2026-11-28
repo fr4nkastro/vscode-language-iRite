@@ -160,7 +160,7 @@ describe('renderFieldbusHtml', () => {
 		expect(live).toContain('data-act="stop"');
 		expect(live).toContain('data-act="readRange"');
 		expect(live).toContain('value="502"');
-		expect(live).not.toMatch(/data-act="(?!readOnce|poll|stop|readRange)/);
+		expect(live).not.toMatch(/data-act="(?!readOnce|poll|stop|readRange|probeSize)/);
 		expect(h).not.toMatch(/writeRegister|writeSingle|FC0?5|FC0?6|FC1[56]/i);
 	});
 	it('prefills the host', () => {
