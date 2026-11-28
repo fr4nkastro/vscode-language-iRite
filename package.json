@@ -162,6 +162,11 @@
 				"description": "Opt-in editor for the 1280 screens: move and resize widgets and save x/y/width/height back into the .rev (a backup is written first)"
 			},
 			{
+				"command": "irite.selectRev",
+				"title": "iRite: Select active .rev",
+				"description": "Choose the .rev of the project that every iRite module works on (saved per project)"
+			},
+			{
 				"command": "irite.regenerateIri",
 				"title": "iRite: Regenerate main.iri from .rev",
 				"description": "Regenerate main.iri from the project's .rev (a backup of the previous main.iri is kept)"

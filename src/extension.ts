@@ -8,6 +8,7 @@ import { registerSfcCommands } from "./commands/sfc";
 import { registerCallMapCommands } from "./commands/callMap";
 import { registerDocsCommands } from "./commands/docs";
 import { registerDbAccess } from "./commands/dbAccess";
+import { registerRevSelection } from "./commands/revSelection";
 import { registerRegenerateIri } from "./commands/regenerateIri";
 import { registerLmTools } from "./commands/lmTools";
 import { registerFirmwareImages, sweepFirmwareCacheOnActivation } from "./commands/firmwareImages";
@@ -17,6 +18,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(channel);
 
   checkRevolutionInstalled();
+  registerRevSelection(context);
   registerEngineCommands(context, channel);
   registerPreviewCommands(context);
   registerScreenEditor(context);
