@@ -1,4 +1,4 @@
 export { inferFieldbusMap, evalInt } from './inferMap';
 export type * from './inferMap';
-export { fieldbusCardConfig } from './cardConfig';
-export type { FieldbusCardMapping, FieldbusCardSizes } from './cardConfig';
+export { fieldbusCardConfig, compareSizeWithMap } from './cardConfig';
+export type { FieldbusCardMapping, FieldbusCardSizes, FieldbusSizeInterpretation, SizeComparison, SizeConsistency, SizeReadingCheck } from './cardConfig';

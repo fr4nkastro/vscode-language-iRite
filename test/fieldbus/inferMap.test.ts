@@ -104,7 +104,7 @@ describe('inferFieldbusMap', () => {
 	});
 
 	it('no BusImage calls: no ports', () => {
-		expect(inferFieldbusMap(project('procedure P;\nbegin\n  a := 1;\nend;'))).toEqual({ ports: [], warnings: [] });
+		expect(inferFieldbusMap(project('procedure P;\nbegin\n  a := 1;\nend;'))).toEqual({ ports: [], warnings: [], messages: [] });
 	});
 
 	it('two ports / directions give separate maps', () => {

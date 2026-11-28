@@ -1,4 +1,4 @@
-import type { IriteCall, IriteConstant, IriteField, IriteFileModel, IriteIndexAccess, IriteInclude, IriteRoutine } from './model';
+import type { IriteCall, IriteConstant, IriteField, IriteFileModel, IriteForLoop, IriteIndexAccess, IriteInclude, IriteRoutine } from './model';
 import { joinTokens, tokenize, type Token } from './tokenizer';
 
 /** Words that are never call targets / bare routine references. */
@@ -11,7 +11,7 @@ const ROUTINE_WORDS = new Set(['procedure', 'function', 'handler']);
 
 type Frame =
 	| { kind: 'if'; seen: string[]; cur: string }
-	| { kind: 'loop' }
+	| { kind: 'loop'; forLoop?: IriteForLoop }
 	| { kind: 'block' };
 
 class Parser {
@@ -405,9 +405,9 @@ class Parser {
 					this.i++;
 					if (next?.lower === 'if' || next?.lower === 'loop') {
 						this.i++;
-						frames.pop();
+						closeFrame(frames.pop(), t.line);
 					} else if (frames.length > 0) {
-						frames.pop();
+						closeFrame(frames.pop(), t.line);
 					} else {
 						routine.endLine = t.line;
 						if (this.tok?.kind === 'id' && !NON_CALL_WORDS.has(this.tok.lower) && this.peek(1)?.text === ';') {
@@ -451,9 +451,63 @@ class Parser {
 				this.diag(t.line, '"elsif" without matching "if"');
 			}
 		} else {
-			frames.push({ kind: 'loop' });
+			const forLoop = t.lower === 'for' ? this.noteForLoop(routine, this.i + 1, condEnd, t.line) : undefined;
+			frames.push(forLoop ? { kind: 'loop', forLoop } : { kind: 'loop' });
 		}
 		this.i = stop === -1 ? condEnd : stop + 1;
+	}
+
+	/** Records `v := a to b [by c]` for the head tokens in [from, to); undefined when it does not have that shape. */
+	private noteForLoop(routine: IriteRoutine, from: number, to: number, line: number): IriteForLoop | undefined {
+		const v = this.tokens[from];
+		if (v?.kind !== 'id' || this.tokens[from + 1]?.text !== ':=') {
+			return undefined;
+		}
+		let depth = 0;
+		let toAt = -1;
+		let byAt = -1;
+		for (let k = from + 2; k < to; k++) {
+			const t = this.tokens[k];
+			if (t.kind === 'str') {
+				continue;
+			}
+			if (t.text === '(' || t.text === '[') {
+				depth++;
+			} else if (t.text === ')' || t.text === ']') {
+				depth--;
+			} else if (depth === 0 && t.lower === 'to' && toAt === -1) {
+				toAt = k;
+			} else if (depth === 0 && t.lower === 'by' && toAt !== -1 && byAt === -1) {
+				byAt = k;
+			}
+		}
+		if (toAt === -1) {
+			return undefined;
+		}
+		const loop: IriteForLoop = {
+			var: v.text,
+			from: joinTokens(this.tokens.slice(from + 2, toAt)),
+			to: joinTokens(this.tokens.slice(toAt + 1, byAt === -1 ? to : byAt)),
+			line,
+		};
+		if (byAt !== -1) {
+			loop.by = joinTokens(this.tokens.slice(byAt + 1, to));
+		}
+		(routine.forLoops ??= []).push(loop);
+		return loop;
+	}
+
+	/** Records `name := expr;` at token index k when it starts a statement (not the `for` head). */
+	private noteLocalAssign(routine: IriteRoutine, k: number): void {
+		const prev = this.tokens[k - 1];
+		if (this.tokens[k + 1]?.text !== ':=' || (prev && prev.kind !== 'str' && !['then', 'loop', 'begin', 'else', ';'].includes(prev.lower))) {
+			return;
+		}
+		const semi = this.find(';', k + 2);
+		const end = semi === -1 ? this.tokens.length : semi;
+		if (end > k + 2) {
+			(routine.localAssigns ??= []).push({ target: this.tokens[k].text, value: joinTokens(this.tokens.slice(k + 2, end)), line: this.tokens[k].line });
+		}
 	}
 
 	/** Records calls found in tokens[from, to). */
@@ -468,9 +522,10 @@ class Parser {
 			if (next?.text !== '(' && prev?.text !== '.') {
 				this.noteIdRef(routine, t);
 				this.noteLiteralAssign(routine, k);
+				this.noteLocalAssign(routine, k);
 			}
 			if (next?.text === '[' && prev?.text !== '.') {
-				this.noteIndexAccess(routine, k);
+				this.noteIndexAccess(routine, k, conditions);
 			}
 			if (next?.text === '(') {
 				const close = this.matchParen(k + 1);
@@ -487,7 +542,7 @@ class Parser {
 	}
 
 	/** Records `arr[idx] := v` (write) or another use of `arr[idx]` (read) for the array name at token index k. */
-	private noteIndexAccess(routine: IriteRoutine, k: number): void {
+	private noteIndexAccess(routine: IriteRoutine, k: number, conditions: string[]): void {
 		const t = this.tokens[k];
 		const close = this.find(']', k + 2, true);
 		if (close === -1) {
@@ -528,6 +583,9 @@ class Parser {
 					rhs(j + 1);
 				}
 			}
+		}
+		if (conditions.length > 0) {
+			access.conditions = [...conditions];
 		}
 		(routine.indexAccesses ??= []).push(access);
 	}
@@ -570,6 +628,12 @@ class Parser {
 			}
 		}
 		return -1;
+	}
+}
+
+function closeFrame(frame: Frame | undefined, line: number): void {
+	if (frame?.kind === 'loop' && frame.forLoop) {
+		frame.forLoop.endLine = line;
 	}
 }
 
