@@ -14,6 +14,11 @@ import type { PreviewState } from "../preview/previewState";
 import { renderScreensHtml } from "../preview/screenHtml";
 import { buildScreenView } from "../preview/screenModel";
 import { parseRev } from "../rev";
+import { selectedRevFromMessage } from "../preview/revSwitch";
+import { locateMainSrc } from "./locateProject";
+import { revSelection } from "./revSelection";
+
+const sameDir = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
 const VIEW_TYPE = "irite.previewScreens";
 
@@ -37,9 +42,20 @@ function readText(p: string): string | undefined {
   }
 }
 
+/**
+ * Resolves the `.rev` to work on: an explicit `.rev` Uri wins (the saved selection is not touched), else the
+ * shared per-project selection (issue #27) for the project of `main.src`, else the nearest/workspace `.rev`.
+ */
 export async function locateRev(arg: unknown): Promise<string | undefined> {
   if (arg instanceof vscode.Uri && arg.scheme === "file" && /\.rev$/i.test(arg.fsPath)) {
     return arg.fsPath;
+  }
+  const main = await locateMainSrc(arg);
+  if (main) {
+    const r = await revSelection.resolve(path.dirname(main), { interactive: true });
+    if (r.path) {
+      return r.path;
+    }
   }
   const found: string[] = [];
   const active = vscode.window.activeTextEditor?.document.uri;
@@ -73,6 +89,9 @@ export async function locateRev(arg: unknown): Promise<string | undefined> {
     found.map((f) => ({ label: path.basename(f), description: path.dirname(f), file: f })),
     { placeHolder: "Select the .rev to preview" },
   );
+  if (pick) {
+    await revSelection.set(path.dirname(pick.file), pick.file);
+  }
   return pick?.file;
 }
 
@@ -86,7 +105,7 @@ class ScreenPreview {
 
   private constructor(
     private readonly panel: vscode.WebviewPanel,
-    private readonly revPath: string,
+    private revPath: string,
     private readonly storageDir: string,
   ) {
     const dir = path.dirname(revPath);
@@ -102,10 +121,20 @@ class ScreenPreview {
       this.watchers.push(w);
     }
     panel.webview.onDidReceiveMessage((m: unknown) => this.onMessage(m));
+    // Follow the shared selection of this project (issue #27).
+    this.watchers.push(
+      revSelection.onDidChange((e) => {
+        if (sameDir(e.projectDir, dir)) {
+          this.switchTo(e.revPath);
+        }
+      }),
+    );
     panel.onDidDispose(() => {
       clearTimeout(this.timer);
       this.watchers.forEach((w) => w.dispose());
-      ScreenPreview.panels.delete(revPath.toLowerCase());
+      if (ScreenPreview.panels.get(this.revPath.toLowerCase()) === this) {
+        ScreenPreview.panels.delete(this.revPath.toLowerCase());
+      }
     });
     this.render();
   }
@@ -124,6 +153,22 @@ class ScreenPreview {
       localResourceRoots: [vscode.Uri.file(dir), vscode.Uri.file(path.join(storageDir, "firmware-images"))],
     });
     ScreenPreview.panels.set(key, new ScreenPreview(panel, revPath, storageDir));
+  }
+
+  /** Shows another `.rev` of the same folder: re-keys the registry, updates the title, re-renders. */
+  private switchTo(revPath: string): void {
+    if (revPath.toLowerCase() === this.revPath.toLowerCase()) {
+      return;
+    }
+    if (ScreenPreview.panels.get(this.revPath.toLowerCase()) === this) {
+      ScreenPreview.panels.delete(this.revPath.toLowerCase());
+    }
+    this.revPath = revPath;
+    if (!ScreenPreview.panels.has(revPath.toLowerCase())) {
+      ScreenPreview.panels.set(revPath.toLowerCase(), this);
+    }
+    this.panel.title = `Screens: ${path.basename(revPath)}`;
+    this.render();
   }
 
   private render(): void {
@@ -146,6 +191,7 @@ class ScreenPreview {
         nonce: crypto.randomBytes(16).toString("base64"),
         title: path.basename(this.revPath),
         initialState: this.state,
+        revSelect: { entries: revSelection.list(dir), selected: this.revPath },
         builtinUri: resolveBuiltin,
         imageUri: (rel) => {
           const abs = confinedFile(path.join(dir, "sdimages"), path.join(dir, rel));
@@ -159,6 +205,11 @@ class ScreenPreview {
   }
 
   private onMessage(m: unknown): void {
+    const chosen = selectedRevFromMessage(m, revSelection.list(path.dirname(this.revPath)));
+    if (chosen) {
+      void revSelection.set(path.dirname(this.revPath), chosen);
+      return;
+    }
     const msg = m as { type?: unknown; state?: unknown } | null | undefined;
     if (msg?.type === "state") {
       this.state = previewState.sanitize(msg.state);
