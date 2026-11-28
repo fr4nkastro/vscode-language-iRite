@@ -249,6 +249,9 @@ Read tools (they never modify anything):
 | `irite_fieldbusMap` | `#iriteFieldbusMap` | fieldbus register map inferred from the code (optionally with the card config of a `.rev` via `cardRev`/`slot`, or manual swap, types and sizes) |
 | `irite_fieldbusCard` | `#iriteFieldbusCard` | fieldbus option-card configuration (`FB.*` keys, typed settings, `fileHash`) of every slot or one `slot` |
 | `irite_modbusRead` | `#iriteModbusRead` | **read-only** Modbus TCP read (FC03/FC04) of a host the user names, raw and decoded; with `map` it reads the inferred `toMaster` range |
+| `irite_modbusProbeSize` | `#iriteModbusProbeSize` | **read-only** size-unit probe (FC03/FC04, at most 4 single-register reads) of `FB.INPUT/OUTPUT.SIZE` against a host the user names; needs `base`; evidence `device`, never saved |
+
+The tools that take a `.rev` (including the fieldbus ones) use the **active `.rev`** (see "Active .rev") when `rev`/`cardRev` is omitted, without prompting; when it cannot be decided they fail and ask for `rev` (`irite_fieldbusMap` without a card runs from the code only and says so). Fieldbus results name the `.rev` used (`revUsed`: file, reason, slot). The CLI keeps an explicit `--rev`.
 
 Every tool takes an optional `rev` (a `.rev` file or the project folder). Without
 it the tool uses the workspace's `main.rev` next to `main.src`, and asks for `rev`
@@ -297,6 +300,8 @@ node rev-cli.js fieldbus add-card <file.rev> --slot n [--write] [--expect-hash <
 node rev-cli.js fieldbus map <project-dir|main.src> [--rev <file.rev> [--slot n]] [--swap None|Byte|Word|Both] [--register-base n] [--output-type t] [--output-size n] [--input-type t] [--input-size n]
 node rev-cli.js modbus read --host <ip> [--port 502] [--unit 1] [--fn 3|4] --address <n> --count <n> [--timeout-ms 2000] [--type int16|uint16|int32|uint32|real32] [--swap None|Byte|Word|Both]
 node rev-cli.js modbus read --host <ip> --map <project-dir|main.src> [--rev <file.rev> [--slot n]]
+node rev-cli.js modbus probe-size --host <ip> [--port 502] [--unit 1] [--fn 3|4] --base <n> --type INT16|UINT16|INT32|UINT32|UINT64 --size <n> [--timeout-ms 2000]
+node rev-cli.js modbus probe-size --host <ip> --rev <file.rev> --slot <n> --side input|output --base <n> [...]
 ```
 
 `screens` and `widgets` print JSON (type name, named properties `props`, boxes,
@@ -414,8 +419,29 @@ shows, for the 1280's fieldbus option card:
     register address and count, data type, source `file:line` and where each fact
     came from (code, constant, comment, card config, assumption). The register
     base is an inference and can be overridden. Card **size units are
-    UNCONFIRMED** (the map reads them as 16-bit registers and only uses them for a
-    bounds warning).
+    UNCONFIRMED**: the map does not use `FB.*.SIZE` for bounds.
+    The map resolves **init loops** (`for i := a to b loop data[i] := <constant>;
+    end loop` is recorded as an initialization of slots `a..b`, no warning) and
+    **bounded computed indexes** (constants plus a variable whose range is known
+    from for-loop bounds, `if/elsif` guards or call-site literals/constants of
+    the routine's parameter): one entry per resolved slot, evidence `code`.
+    Comments stay as corroborating evidence and a warning is shown when they
+    disagree. An index that cannot be bounded stays a warning and does not affect
+    the rest of the map.
+-   **Messages** about the map have severity `warning` (something may be wrong)
+    or `info` (how to read the result: resolved indexes, init loops, size unit).
+    Each says what is and is not affected.
+-   **Size readings.** For each side with a known type and size, both readings
+    are shown without choosing one (`20 elements = 40 registers` vs
+    `20 registers = 10 elements`) and each is checked against the inferred image
+    span (fits / spare registers / overflow).
+-   **Size-unit probe** (read only; button per side; needs the image base).
+    Reads the last register and the first register past each reading (FC03/FC04
+    only, at most 4 reads of 1 register) and reports consistent / contradicted /
+    inconclusive per reading (Modbus exception 02 past the end means the end
+    was found). The result is evidence `device`: it is not saved, the card
+    setting is unchanged and the unit stays UNCONFIRMED. Also available as
+    `rev-cli modbus probe-size` and `irite_modbusProbeSize`.
 -   **Live Modbus TCP** (host, port 502, unit id and timeout configurable; read
     once or poll): decodes the inferred entries, or any address range, as
     int16/uint16/int32/uint32/real32 next to the raw registers. **Swap** modes
@@ -447,7 +473,7 @@ editor. Then edit the new card as usual. **Unverified** in Revolution and on a
 Reference: `docs/rev-format.md` "Fieldbus".
 
 The same features are available headless (`rev-cli fieldbus card|set|add-card|map`,
-`modbus read`, above; `fieldbus set` follows the write-command safety rules,
+`modbus read|probe-size`, above; `fieldbus set` follows the write-command safety rules,
 dry-run by default) and as Copilot Chat tools. `modbus` has no write command.
 
 ### Database schema editor (opt-in)
