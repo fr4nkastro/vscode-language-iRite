@@ -7,6 +7,7 @@ import { nodeIo } from "../cli/nodeIo";
 import { TOOLS, runTool } from "../lmtools/tools";
 import type { LiveDiagnostic, ToolContext, ToolDef } from "../lmtools/tools";
 import { findAllMainSrc } from "./locateProject";
+import { revSelection } from "./revSelection";
 
 function severity(s: vscode.DiagnosticSeverity): LiveDiagnostic["severity"] {
 	switch (s) {
@@ -55,6 +56,8 @@ function context(): ToolContext {
 		},
 		findMainSrc: () => findAllMainSrc(),
 		liveDiagnostics,
+		// Shared active .rev (issue #27): resolved without prompting.
+		activeRev: (projectDir) => revSelection.peek(projectDir),
 	};
 }
 

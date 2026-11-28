@@ -1,4 +1,4 @@
-import { resolveTarget } from "./paths";
+import { resolveRev, revUsed } from "./activeRev";
 import type { PropertySchema } from "./schema";
 import type { ToolDef } from "./tools";
 import { runWriteInvocation } from "./writeInvocation";
@@ -22,7 +22,7 @@ function def(name: string, label: string, description: string, command: string[]
 	return {
 		name: `irite_${name}`, label, description, kind: "write",
 		inputSchema: { type: "object", additionalProperties: false, properties: {
-			rev: text("Path to a .rev or iRite project folder inside the workspace; omit for a single project."),
+			rev: text("Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."),
 			apply: { type: "boolean", description: "Default false: preview only. True requests a native VS Code confirmation and then applies only if approved." },
 			...properties,
 		}, ...(required.length ? { required } : {}) },
@@ -33,9 +33,15 @@ function def(name: string, label: string, description: string, command: string[]
 					return { ok: false, text: JSON.stringify({ ok: false, error: `${key} must not contain CLI option tokens` }) };
 				}
 			}
-			const target = await resolveTarget(input.rev as string | undefined, "rev", ctx);
+			const target = await resolveRev(input.rev as string | undefined, ctx);
 			if (!target.ok) return { ok: false, text: JSON.stringify({ ok: false, error: target.error }) };
-			return runWriteInvocation([...command, target.path, ...extra(input)], ctx, input.apply === true, ctx.confirmWrite, ctx.cancelled);
+			const result = await runWriteInvocation([...command, target.path, ...extra(input)], ctx, input.apply === true, ctx.confirmWrite, ctx.cancelled);
+			try {
+				const slot = typeof input.slot === "number" ? { slot: input.slot } : {};
+				return { ok: result.ok, text: JSON.stringify({ ...JSON.parse(result.text), revUsed: revUsed(target, slot) }) };
+			} catch {
+				return result;
+			}
 		},
 	};
 }

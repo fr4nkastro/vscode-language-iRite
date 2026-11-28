@@ -7,6 +7,8 @@ import { runCli } from "../../src/cli/revCli";
 import { TOOLS, runTool } from "../../src/lmtools/tools";
 import type { ToolContext } from "../../src/lmtools/tools";
 import { revFixture } from "../rev/fieldbusFixtures";
+/** The tool result minus the `revUsed` note (S6), to compare with the bare CLI JSON. */
+const sansRev = (b: Record<string, any>): Record<string, any> => { const { revUsed: _r, ...rest } = b; return rest; };
 
 const io = nodeIo();
 const dirs: string[] = [];
@@ -40,7 +42,7 @@ describe("irite_fieldbusAddCard", () => {
 		const before = readFileSync(t.file);
 		const r = await call({ rev: t.file, slot: 2 }, t.ctx());
 		expect(r.ok).toBe(true);
-		expect(r.body).toEqual(JSON.parse(runCli(["fieldbus", "add-card", t.file, "--slot", "2"], io).stdout));
+		expect(sansRev(r.body)).toEqual(JSON.parse(runCli(["fieldbus", "add-card", t.file, "--slot", "2"], io).stdout));
 		expect(r.body.dryRun).toBe(true);
 		expect(readFileSync(t.file).equals(before)).toBe(true);
 	});

@@ -7,6 +7,8 @@ import { runCli } from "../../src/cli/revCli";
 import { TOOLS, runTool } from "../../src/lmtools/tools";
 import type { ToolContext } from "../../src/lmtools/tools";
 import { revFixture, v310Lines } from "../rev/fieldbusFixtures";
+/** The tool result minus the `revUsed` note (S6), to compare with the bare CLI JSON. */
+const sansRev = (b: Record<string, any>): Record<string, any> => { const { revUsed: _r, ...rest } = b; return rest; };
 
 const FB = resolve(__dirname, "../fixtures/fieldbus");
 const io = nodeIo();
@@ -47,9 +49,9 @@ describe("irite_fieldbusCard", () => {
 		const t = temp();
 		const all = await call("irite_fieldbusCard", { rev: t.file }, t.ctx());
 		expect(all.ok).toBe(true);
-		expect(all.body).toEqual(cli(["fieldbus", "card", t.file]));
+		expect(sansRev(all.body)).toEqual(cli(["fieldbus", "card", t.file]));
 		const one = await call("irite_fieldbusCard", { rev: t.file, slot: 3 }, t.ctx());
-		expect(one.body).toEqual(cli(["fieldbus", "card", t.file, "--slot", "3"]));
+		expect(sansRev(one.body)).toEqual(cli(["fieldbus", "card", t.file, "--slot", "3"]));
 		const none = await call("irite_fieldbusCard", { rev: t.file, slot: 2 }, t.ctx());
 		expect(none).toMatchObject({ ok: false, body: { ok: false, error: "No fieldbus card configuration in slot 2" } });
 	});
@@ -69,7 +71,7 @@ describe("irite_fieldbusSet", () => {
 		const before = readFileSync(t.file);
 		const r = await call("irite_fieldbusSet", { rev: t.file, slot: 3, fields: ["FB.BYTESWAP=WORD"] }, t.ctx());
 		expect(r.ok).toBe(true);
-		expect(r.body).toEqual(cli(["fieldbus", "set", t.file, "--slot", "3", "FB.BYTESWAP=WORD"]));
+		expect(sansRev(r.body)).toEqual(cli(["fieldbus", "set", t.file, "--slot", "3", "FB.BYTESWAP=WORD"]));
 		expect(r.body.dryRun).toBe(true);
 		expect(readFileSync(t.file).equals(before)).toBe(true);
 	});
@@ -105,7 +107,7 @@ describe("irite_fieldbusMap / irite_modbusRead with a .rev card", () => {
 		const t = temp();
 		const r = await call("irite_fieldbusMap", { rev: FB, cardRev: t.file, slot: 3 }, t.ctx());
 		expect(r.ok).toBe(true);
-		expect(r.body).toEqual(cli(["fieldbus", "map", FB, "--rev", t.file, "--slot", "3"]));
+		expect(sansRev(r.body)).toEqual(cli(["fieldbus", "map", FB, "--rev", t.file, "--slot", "3"]));
 		expect(r.body.config.swap).toBe("Byte");
 		const manual = await call("irite_fieldbusMap", { rev: FB, cardRev: t.file, swap: "Word" }, t.ctx());
 		expect(manual.body.config.swap).toBe("Word");

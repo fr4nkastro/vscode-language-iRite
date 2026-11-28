@@ -321,7 +321,7 @@
 				"canBeReferencedInPrompt": true,
 				"icon": "$(device-desktop)",
 				"userDescription": "List the screens of the iRite project .rev (screen numbers, names, widget counts).",
-				"modelDescription": "Returns, as JSON, the screens of a Rice Lake iRite (1280) project's .rev file: for each screen its number, names found in code and widget count, plus the indicator model. Read-only. Use it first to learn which screens exist before calling irite_widgets. Input: optional rev (path of a .rev or project folder inside the workspace).",
+				"modelDescription": "Returns, as JSON, the screens of a Rice Lake iRite (1280) project's .rev file: for each screen its number, names found in code and widget count, plus the indicator model. Read-only. Use it first to learn which screens exist before calling irite_widgets. Input: optional rev (path of a .rev or project folder inside the workspace). When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite",
 					"rev",
@@ -333,7 +333,7 @@
 					"properties": {
 						"rev": {
 							"type": "string",
-							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the project of the workspace is used; if there are several, pass it."
+							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the active .rev of the workspace project is used (the one chosen with iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						}
 					}
 				}
@@ -345,7 +345,7 @@
 				"canBeReferencedInPrompt": true,
 				"icon": "$(layout)",
 				"userDescription": "List the widgets of one iRite screen with their properties and boxes.",
-				"modelDescription": "Returns, as JSON, the widgets of one screen of an iRite .rev in paint order: id, type, alias, caption, named catalog properties (props), authored 7-inch box, scaled panel box, backdrop and out-of-bounds flags, and the overlaps between widgets. Read-only. Use it to inspect a screen layout before suggesting changes. Input: optional rev, optional screen number (defaults to the lowest screen; large screens are truncated with a note) and optional panel 7 or 12.",
+				"modelDescription": "Returns, as JSON, the widgets of one screen of an iRite .rev in paint order: id, type, alias, caption, named catalog properties (props), authored 7-inch box, scaled panel box, backdrop and out-of-bounds flags, and the overlaps between widgets. Read-only. Use it to inspect a screen layout before suggesting changes. Input: optional rev, optional screen number (defaults to the lowest screen; large screens are truncated with a note) and optional panel 7 or 12. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite",
 					"rev",
@@ -358,7 +358,7 @@
 					"properties": {
 						"rev": {
 							"type": "string",
-							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the project of the workspace is used; if there are several, pass it."
+							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the active .rev of the workspace project is used (the one chosen with iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"screen": {
 							"type": "integer",
@@ -396,7 +396,7 @@
 					"properties": {
 						"rev": {
 							"type": "string",
-							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the project of the workspace is used; if there are several, pass it."
+							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the active .rev of the workspace project is used (the one chosen with iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						}
 					}
 				}
@@ -408,7 +408,7 @@
 				"canBeReferencedInPrompt": true,
 				"icon": "$(database)",
 				"userDescription": "List the database tables and fields stored in the iRite project .rev.",
-				"modelDescription": "Returns, as JSON, the database tables defined in an iRite .rev (DB.SCHEMA / DB.ALIAS): table index, name, max records and each field with name, Revolution type name, numeric type code and size. Read-only. Use it before suggesting database or dbaccess changes. Input: optional rev (path of a .rev or project folder inside the workspace).",
+				"modelDescription": "Returns, as JSON, the database tables defined in an iRite .rev (DB.SCHEMA / DB.ALIAS): table index, name, max records and each field with name, Revolution type name, numeric type code and size. Read-only. Use it before suggesting database or dbaccess changes. Input: optional rev (path of a .rev or project folder inside the workspace). When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite",
 					"rev",
@@ -420,7 +420,7 @@
 					"properties": {
 						"rev": {
 							"type": "string",
-							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the project of the workspace is used; if there are several, pass it."
+							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the active .rev of the workspace project is used (the one chosen with iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						}
 					}
 				}
@@ -432,7 +432,7 @@
 				"canBeReferencedInPrompt": true,
 				"icon": "$(circuit-board)",
 				"userDescription": "Show the fieldbus register map inferred from the iRite code (and an optional manual card config).",
-				"modelDescription": "Returns, as JSON, the Modbus/fieldbus image map of an iRite project inferred from its code (GetImage/SetImage/SetImageReal calls, data[slot] assignments, slot constants and 4xxxxx comments): per port the direction (toMaster = 1280 to master, fromMaster), and per entry the name, slot, Modicon register address, register count, value type (int32/real32), source expression, file:line and the evidence (code, constant, comment, cardConfig, assumption). Optional card config from a .rev (cardRev + slot: FB.BYTESWAP and the input/output types of the fieldbus card; the manual inputs win) or manual: swap (None/Byte/Word/Both), registerBase, outputType/outputSize, inputType/inputSize. Read-only. Input: optional rev (project folder or main.src inside the workspace), optional cardRev/slot, plus the optional manual card config.",
+				"modelDescription": "Returns, as JSON, the Modbus/fieldbus image map of an iRite project inferred from its code (GetImage/SetImage/SetImageReal calls, data[slot] assignments, slot constants and 4xxxxx comments): per port the direction (toMaster = 1280 to master, fromMaster), and per entry the name, slot, Modicon register address, register count, value type (int32/real32), source expression, file:line and the evidence (code, constant, comment, cardConfig, assumption). Optional card config from a .rev (cardRev + slot: FB.BYTESWAP and the input/output types of the fieldbus card; the manual inputs win) or manual: swap (None/Byte/Word/Both), registerBase, outputType/outputSize, inputType/inputSize. Read-only. Input: optional rev (project folder or main.src inside the workspace), optional cardRev/slot, plus the optional manual card config. When cardRev is omitted the active .rev (iRite: Select active .rev, else main.rev, else the only .rev) supplies the card configuration if it holds a fieldbus card, otherwise the map runs without it and says so in messages; revUsed names the .rev, slot and reason.",
 				"tags": [
 					"irite",
 					"fieldbus",
@@ -448,7 +448,7 @@
 						},
 						"cardRev": {
 							"type": "string",
-							"description": "Path of the .rev (or of the project folder with main.rev), inside the workspace, whose fieldbus card configuration (FB.* keys) feeds the map: swap and input/output types. The explicit swap/outputType/... inputs win over it. Optional."
+							"description": "Path of the .rev (or of the project folder with main.rev), inside the workspace, whose fieldbus card configuration (FB.* keys) feeds the map: swap and input/output types. The explicit swap/outputType/... inputs win over it. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev) when it holds a fieldbus card; otherwise the map runs without card configuration and says so."
 						},
 						"slot": {
 							"type": "integer",
@@ -512,7 +512,7 @@
 				"canBeReferencedInPrompt": true,
 				"icon": "$(circuit-board)",
 				"userDescription": "Show the fieldbus option-card configuration stored in a .rev (read only).",
-				"modelDescription": "Returns, as JSON, the fieldbus option-card configuration of a .rev for every slot (or one slot) that has FB.* keys: keySet (v308 5 keys or v310 42 keys), every key verbatim with its line, the editable keys, typed settings (data format, byte swap, network, input/output name, type and size, node addresses) and the card config mapped for the register map (swap, input/output types) with warnings, plus the file SHA-256 (fileHash) and ConfigHash. Read-only; use irite_fieldbusSet to change values. Input: optional rev (.rev or project folder inside the workspace) and optional slot 1..6.",
+				"modelDescription": "Returns, as JSON, the fieldbus option-card configuration of a .rev for every slot (or one slot) that has FB.* keys: keySet (v308 5 keys or v310 42 keys), every key verbatim with its line, the editable keys, typed settings (data format, byte swap, network, input/output name, type and size, node addresses) and the card config mapped for the register map (swap, input/output types) with warnings, plus the file SHA-256 (fileHash) and ConfigHash. Read-only; use irite_fieldbusSet to change values. Input: optional rev (.rev or project folder inside the workspace) and optional slot 1..6. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite",
 					"fieldbus"
@@ -523,7 +523,7 @@
 					"properties": {
 						"rev": {
 							"type": "string",
-							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the project of the workspace is used; if there are several, pass it."
+							"description": "Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the active .rev of the workspace project is used (the one chosen with iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"slot": {
 							"type": "integer",
@@ -541,7 +541,7 @@
 				"canBeReferencedInPrompt": true,
 				"icon": "$(plug)",
 				"userDescription": "Read holding or input registers from a 1280 over Modbus TCP (read only).",
-				"modelDescription": "Reads 16-bit registers from a device over Modbus TCP and returns, as JSON, the raw registers and the values decoded as int16/uint16/int32/uint32/real32 with the chosen swap (None/Byte/Word/Both). READ ONLY: only function codes 3 (holding) and 4 (input) are sent; there is no write. address is a 0-based protocol address or a Modicon 3xxxxx/4xxxxx register (400257 = holding 256). With map (project folder or main.src) it instead reads the range of the toMaster entries inferred by irite_fieldbusMap and decodes each by name. Connects to the given host, so use it only on a device the user named. Input: host (required), optional port (502), unit (1), fn, address, count, timeoutMs (2000), type, swap, map, and with map the optional rev/slot (card config from the .rev).",
+				"modelDescription": "Reads 16-bit registers from a device over Modbus TCP and returns, as JSON, the raw registers and the values decoded as int16/uint16/int32/uint32/real32 with the chosen swap (None/Byte/Word/Both). READ ONLY: only function codes 3 (holding) and 4 (input) are sent; there is no write. address is a 0-based protocol address or a Modicon 3xxxxx/4xxxxx register (400257 = holding 256). With map (project folder or main.src) it instead reads the range of the toMaster entries inferred by irite_fieldbusMap and decodes each by name. Connects to the given host, so use it only on a device the user named. Input: host (required), optional port (502), unit (1), fn, address, count, timeoutMs (2000), type, swap, map, and with map the optional rev/slot (card config from the .rev). With map, when rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite",
 					"fieldbus",
@@ -625,7 +625,7 @@
 						},
 						"rev": {
 							"type": "string",
-							"description": "Only with map: path of the .rev (or project folder) inside the workspace whose fieldbus card config supplies the swap used for the map and the decoding (an explicit swap wins)."
+							"description": "Only with map: path of the .rev (or project folder) inside the workspace whose fieldbus card config supplies the swap used for the map and the decoding (an explicit swap wins). Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev) when it holds a card."
 						},
 						"slot": {
 							"type": "integer",
@@ -637,12 +637,113 @@
 				}
 			},
 			{
+				"name": "irite_modbusProbeSize",
+				"displayName": "iRite Modbus Probe Size",
+				"toolReferenceName": "iriteModbusProbeSize",
+				"canBeReferencedInPrompt": true,
+				"icon": "$(plug)",
+				"userDescription": "Probe a 1280 over Modbus TCP to tell what the fieldbus FB.*.SIZE counts (read only).",
+				"modelDescription": "Reads at most 4 single registers over Modbus TCP (FC03/FC04 only, READ ONLY: there is no write) just past each interpretation's end of FB.INPUT.SIZE / FB.OUTPUT.SIZE (elements vs registers) and reports, as JSON, whether the device answers or returns exception 02 (Illegal Data Address), so the unit of the size can be told. The result is evidence from the device, never a confirmed fact. Connects to the given host, so use it only against a device the user named. Input: host and base (first register of the image, a 0-based address or a Modicon 3xxxxx/4xxxxx register) are required; then type and size, or slot and side (input|output) with the .rev (rev defaults to the active .rev of the project: the one chosen with iRite: Select active .rev, else main.rev, else the only .rev; the result names the .rev, slot and reason in revUsed). Optional port (502), unit (1), fn, timeoutMs (2000).",
+				"tags": [
+					"irite",
+					"fieldbus",
+					"modbus"
+				],
+				"inputSchema": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": [
+						"host",
+						"base"
+					],
+					"properties": {
+						"host": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 253,
+							"description": "IP address or host name of the 1280 (Modbus TCP server)."
+						},
+						"port": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 65535,
+							"description": "TCP port (default 502)."
+						},
+						"unit": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 255,
+							"description": "Modbus unit id (default 1)."
+						},
+						"fn": {
+							"type": "string",
+							"enum": [
+								"3",
+								"4"
+							],
+							"description": "Read function: 3 holding registers (default) or 4 input registers. Implied by a Modicon address."
+						},
+						"base": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 465536,
+							"description": "First register of the image being probed: a 0-based protocol address (0..65535) or a Modicon 3xxxxx/4xxxxx register such as 400257 (sets fn). Required: it cannot be derived from the .rev."
+						},
+						"type": {
+							"type": "string",
+							"enum": [
+								"INT16",
+								"UINT16",
+								"INT32",
+								"UINT32",
+								"UINT64",
+								"INT8",
+								"UINT8",
+								"CHAR",
+								"BOOL"
+							],
+							"description": "Element type of the card side (e.g. INT32). Optional with rev + slot + side (taken from FB.INPUT.TYPE / FB.OUTPUT.TYPE)."
+						},
+						"size": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 65535,
+							"description": "FB.*.SIZE value to test. Optional with rev + slot + side (taken from the .rev)."
+						},
+						"rev": {
+							"type": "string",
+							"description": "Path of the .rev (or project folder) inside the workspace whose card supplies type and size. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev). Needs slot and side."
+						},
+						"slot": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 6,
+							"description": "Option-card slot 1..6 of the card (with side)."
+						},
+						"side": {
+							"type": "string",
+							"enum": [
+								"input",
+								"output"
+							],
+							"description": "Card side: input (master -> 1280) or output (1280 -> master)."
+						},
+						"timeoutMs": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 600000,
+							"description": "Timeout in milliseconds (default 2000)."
+						}
+					}
+				}
+			},
+			{
 				"name": "irite_widgetSet",
 				"displayName": "iRite: Set Widget Properties",
 				"toolReferenceName": "iriteWidgetSet",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Change properties on an existing .rev widget by numeric ID.",
-				"modelDescription": "Change properties on an existing .rev widget by numeric ID. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Change properties on an existing .rev widget by numeric ID. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -654,7 +755,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -690,7 +791,7 @@
 				"toolReferenceName": "iriteWidgetAdd",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Add a widget of a Revolution type to an iRite screen.",
-				"modelDescription": "Add a widget of a Revolution type to an iRite screen. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Add a widget of a Revolution type to an iRite screen. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -702,7 +803,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -744,7 +845,7 @@
 				"toolReferenceName": "iriteWidgetRm",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Remove a .rev widget by numeric ID. References cause refusal unless force is requested.",
-				"modelDescription": "Remove a .rev widget by numeric ID. References cause refusal unless force is requested. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Remove a .rev widget by numeric ID. References cause refusal unless force is requested. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -756,7 +857,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -784,7 +885,7 @@
 				"toolReferenceName": "iriteDbAddTable",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Add a .rev database table with at least one field; use the database schema tool for context.",
-				"modelDescription": "Add a .rev database table with at least one field; use the database schema tool for context. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Add a .rev database table with at least one field; use the database schema tool for context. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -796,7 +897,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -838,7 +939,7 @@
 				"toolReferenceName": "iriteDbRmTable",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Remove an entire table from the .rev database schema, including all its fields.",
-				"modelDescription": "Remove an entire table from the .rev database schema, including all its fields. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Remove an entire table from the .rev database schema, including all its fields. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -850,7 +951,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -874,7 +975,7 @@
 				"toolReferenceName": "iriteDbAddField",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Add a field to an existing .rev database table.",
-				"modelDescription": "Add a field to an existing .rev database table. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Add a field to an existing .rev database table. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -886,7 +987,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -936,7 +1037,7 @@
 				"toolReferenceName": "iriteDbSetField",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Change the name, type or string size of an existing database field.",
-				"modelDescription": "Change the name, type or string size of an existing database field. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Change the name, type or string size of an existing database field. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -948,7 +1049,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -997,7 +1098,7 @@
 				"toolReferenceName": "iriteDbRmField",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Remove a column from a table in the .rev database schema.",
-				"modelDescription": "Remove a column from a table in the .rev database schema. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Remove a column from a table in the .rev database schema. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -1009,7 +1110,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -1040,7 +1141,7 @@
 				"toolReferenceName": "iriteDbMoveField",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Move a column to a different position in its .rev database table.",
-				"modelDescription": "Move a column to a different position in its .rev database table. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Move a column to a different position in its .rev database table. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -1052,7 +1153,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -1090,7 +1191,7 @@
 				"toolReferenceName": "iriteFieldbusSet",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Change editable fieldbus option-card settings (FB.* keys such as FB.BYTESWAP, FB.INPUT.SIZE) of an existing card slot in the .rev.",
-				"modelDescription": "Change editable fieldbus option-card settings (FB.* keys such as FB.BYTESWAP, FB.INPUT.SIZE) of an existing card slot in the .rev. Values follow Revolution's rules (enums, ranges, size rounding, with warnings); HARDWARE is never edited and keys the card lacks are refused. Read the card first with irite_fieldbusCard. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Change editable fieldbus option-card settings (FB.* keys such as FB.BYTESWAP, FB.INPUT.SIZE) of an existing card slot in the .rev. Values follow Revolution's rules (enums, ranges, size rounding, with warnings); HARDWARE is never edited and keys the card lacks are refused. Read the card first with irite_fieldbusCard. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -1102,7 +1203,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -1138,7 +1239,7 @@
 				"toolReferenceName": "iriteFieldbusAddCard",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Add a fieldbus option card to a free option slot of the .rev (HARDWARE slot 0 becomes Fieldbus, whole default FB.* block written).",
-				"modelDescription": "Add a fieldbus option card to a free option slot of the .rev (HARDWARE slot 0 becomes Fieldbus, whole default FB.* block written). Works on a .rev that has no card or on a further free slot: the slot value of HARDWARE goes from 0 to 8 and the whole default FB.* block of the file's key set (v308 5 keys, v309/v310 42 keys) is written in Revolution's order, ConfigHash recomputed. An occupied slot is refused (a card is never replaced). Revolution and 1280 acceptance is unverified. Read the .rev first with irite_fieldbusCard. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Add a fieldbus option card to a free option slot of the .rev (HARDWARE slot 0 becomes Fieldbus, whole default FB.* block written). Works on a .rev that has no card or on a further free slot: the slot value of HARDWARE goes from 0 to 8 and the whole default FB.* block of the file's key set (v308 5 keys, v309/v310 42 keys) is written in Revolution's order, ConfigHash recomputed. An occupied slot is refused (a card is never replaced). Revolution and 1280 acceptance is unverified. Read the .rev first with irite_fieldbusCard. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -1150,7 +1251,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",
@@ -1174,7 +1275,7 @@
 				"toolReferenceName": "iriteRegenIri",
 				"canBeReferencedInPrompt": true,
 				"userDescription": "Explicitly regenerate the sibling .iri from the .rev. Never edits the .rev itself.",
-				"modelDescription": "Explicitly regenerate the sibling .iri from the .rev. Never edits the .rev itself. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation.",
+				"modelDescription": "Explicitly regenerate the sibling .iri from the .rev. Never edits the .rev itself. Preview by default. Set apply=true only when the user asks to apply the change; VS Code then asks for per-call confirmation. When rev is omitted the active .rev of the project is used (chosen with iRite: Select active .rev, else main.rev, else the only .rev; no prompt, and an error asks for rev if it cannot be decided); the result names the .rev used, its slot and the reason in revUsed.",
 				"tags": [
 					"irite"
 				],
@@ -1186,7 +1287,7 @@
 							"type": "string",
 							"minLength": 1,
 							"maxLength": 255,
-							"description": "Path to a .rev or iRite project folder inside the workspace; omit for a single project."
+							"description": "Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."
 						},
 						"apply": {
 							"type": "boolean",

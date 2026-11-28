@@ -13,6 +13,8 @@ import { parseRev } from "../rev";
 import type { CliIo } from "../cli/revCli";
 import { runCli, runCliAsync } from "../cli/revCli";
 import type { ModbusReader } from "../cli/fieldbusCommands";
+import { peekActive, resolveRev, revUsed } from "./activeRev";
+import type { ActiveRevProvider } from "./activeRev";
 import { confine, isInside, resolveTarget } from "./paths";
 import type { PathDeps, ProjectKind } from "./paths";
 import { validateInput } from "./schema";
@@ -42,6 +44,8 @@ export interface ToolContext extends PathDeps {
 	liveDiagnostics?(): LiveDiagnostic[];
 	/** Modbus reader for `irite_modbusRead` (tests inject a fake; defaults to the real TCP client). */
 	modbusRead?: ModbusReader;
+	/** Shared active `.rev` of a project folder (never prompts; the vscode layer wraps `revSelection.peek`). Without it `rev` keeps resolving to the project's main.rev. */
+	activeRev?: ActiveRevProvider;
 	/** Override of `MAX_RESULT_CHARS` (tests). */
 	maxChars?: number;
 }
@@ -62,7 +66,7 @@ export interface ToolDef {
 const REV_PROP = {
 	type: "string",
 	description:
-		"Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the project of the workspace is used; if there are several, pass it.",
+		"Path of the .rev file or of the iRite project folder (the one with main.rev / main.src), absolute or relative to the first workspace folder. Must be inside an open workspace folder. Optional: when omitted the active .rev of the workspace project is used (the one chosen with iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev.",
 } as const;
 
 const fail = (error: string, extra: Record<string, unknown> = {}): ToolOutput => ({ ok: false, text: JSON.stringify({ ok: false, error, ...extra }) });
@@ -121,8 +125,11 @@ function cliResult(r: { code: number; stdout: string; stderr: string }): { ok: t
 	}
 }
 
-async function target(input: Record<string, unknown>, kind: ProjectKind, ctx: ToolContext): Promise<{ ok: true; path: string } | { ok: false; out: ToolOutput }> {
-	const r = await resolveTarget(input.rev as string | undefined, kind, ctx);
+type Target = { ok: true; path: string; file: string; reason: string } | { ok: false; out: ToolOutput };
+
+/** The `.rev` of a call: explicit `rev`, else the active `.rev` (see `resolveRev`). */
+async function target(input: Record<string, unknown>, ctx: ToolContext): Promise<Target> {
+	const r = await resolveRev(input.rev as string | undefined, ctx);
 	return r.ok ? r : { ok: false, out: fail(r.error) };
 }
 
@@ -131,10 +138,10 @@ const screensTool: ToolDef = {
 	kind: "read",
 	inputSchema: { type: "object", additionalProperties: false, properties: { rev: REV_PROP } },
 	async run(input, ctx) {
-		const t = await target(input, "rev", ctx);
+		const t = await target(input, ctx);
 		if (!t.ok) return t.out;
 		const r = cliJson(["screens", t.path], ctx.io);
-		return r.ok ? done(r.body) : r.out;
+		return r.ok ? done({ ...r.body, revUsed: revUsed(t) }) : r.out;
 	},
 };
 
@@ -151,7 +158,7 @@ const widgetsTool: ToolDef = {
 		},
 	},
 	async run(input, ctx) {
-		const t = await target(input, "rev", ctx);
+		const t = await target(input, ctx);
 		if (!t.ok) return t.out;
 		const panel = (input.panel as string | undefined) ?? "7";
 		let screen = input.screen as number | undefined;
@@ -170,7 +177,7 @@ const widgetsTool: ToolDef = {
 		const argv = ["widgets", t.path, ...(screen === undefined ? [] : ["--screen", String(screen)]), "--panel", panel];
 		const r = cliJson(argv, ctx.io);
 		if (!r.ok) return r.out;
-		const body: Record<string, any> = note ? { ...r.body, note } : r.body;
+		const body: Record<string, any> = { ...r.body, ...(note ? { note } : {}), revUsed: revUsed(t) };
 		const lists = (body.screens as Array<{ widgets: unknown[] }>).map((s) => s.widgets);
 		return fit(body, lists, ctx.maxChars ?? MAX_RESULT_CHARS, "irite_widgets", 'Use "screen" and "panel" to narrow the request.');
 	},
@@ -202,8 +209,9 @@ const diagnoseTool: ToolDef = {
 	kind: "read",
 	inputSchema: { type: "object", additionalProperties: false, properties: { rev: REV_PROP } },
 	async run(input, ctx) {
-		const t = await target(input, "project", ctx);
-		if (!t.ok) return t.out;
+		const pt = await resolveTarget(input.rev as string | undefined, "project", ctx);
+		if (!pt.ok) return fail(pt.error);
+		const t = pt;
 		const r = cliJson(["diagnose", t.path], ctx.io);
 		if (!r.ok) return r.out;
 		const lower = t.path.toLowerCase();
@@ -219,7 +227,7 @@ const dbSchemaTool: ToolDef = {
 	kind: "read",
 	inputSchema: { type: "object", additionalProperties: false, properties: { rev: REV_PROP } },
 	async run(input, ctx) {
-		const t = await target(input, "rev", ctx);
+		const t = await target(input, ctx);
 		if (!t.ok) return t.out;
 		const text = ctx.io.readText(t.path);
 		if (text === undefined) return fail(`Cannot read ${t.path}`);
@@ -228,6 +236,7 @@ const dbSchemaTool: ToolDef = {
 			return done({
 				ok: true,
 				file: path.basename(t.path),
+				revUsed: revUsed(t),
 				tables: schema.tables.map((tb) => ({
 					index: tb.index,
 					name: tb.name,
@@ -251,7 +260,7 @@ const CARD_TYPE = ["int16", "int32", "real32"];
 const SLOT_PROP = { type: "integer", minimum: 1, maximum: 6, description: "Option-card slot 1..6 whose fieldbus card config is used. Optional: defaults to the lowest slot that has a card." } as const;
 const CARD_REV_PROP = {
 	type: "string",
-	description: "Path of the .rev (or of the project folder with main.rev), inside the workspace, whose fieldbus card configuration (FB.* keys) feeds the map: swap and input/output types. The explicit swap/outputType/... inputs win over it. Optional.",
+	description: "Path of the .rev (or of the project folder with main.rev), inside the workspace, whose fieldbus card configuration (FB.* keys) feeds the map: swap and input/output types. The explicit swap/outputType/... inputs win over it. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev) when it holds a fieldbus card; otherwise the map runs without card configuration and says so.",
 } as const;
 
 /** Project folder for the CLI (it takes a folder or main.src, never main.rev). */
@@ -259,6 +268,42 @@ async function projectDir(rev: unknown, ctx: ToolContext): Promise<{ ok: true; p
 	const t = await resolveTarget(rev as string | undefined, "project", ctx);
 	if (!t.ok) return { ok: false, out: fail(t.error) };
 	return { ok: true, path: t.path.toLowerCase().endsWith(".rev") ? path.dirname(t.path) : t.path };
+}
+
+interface CardSource {
+	/** Path passed to the CLI as `--rev` (none: no card configuration). */
+	path?: string;
+	file?: string;
+	reason?: string;
+	slot?: number;
+	/** Why the active `.rev` supplied no card (told to the model, never silent). */
+	note?: string;
+}
+
+/** Card source of a map: explicit `cardRev`, else the active `.rev` when it holds a fieldbus card (slot = the requested or lowest). */
+async function cardSource(explicit: unknown, projectPath: string, slot: unknown, ctx: ToolContext): Promise<{ ok: true; src: CardSource } | { ok: false; out: ToolOutput }> {
+	const slotArgs = slot === undefined ? [] : ["--slot", String(slot)];
+	let found: { path: string; file: string; reason: string } | undefined;
+	let note: string | undefined;
+	if (explicit !== undefined) {
+		const t = await target({ rev: explicit }, ctx);
+		if (!t.ok) return t;
+		found = t;
+	} else if (ctx.activeRev) {
+		const a = await peekActive(projectPath, ctx);
+		if (a.path) {
+			found = { path: a.path, file: a.file as string, reason: a.reason };
+		} else {
+			note = `No active .rev (${a.error ?? a.reason}); the map ran without card configuration. Pass cardRev or run "iRite: Select active .rev".`;
+		}
+	}
+	if (!found) return { ok: true, src: note ? { note } : {} };
+	const card = cliJson(["fieldbus", "card", found.path, ...slotArgs], ctx.io);
+	const cards = card.ok ? (card.body.cards as Array<{ slot: number }>) : [];
+	if (explicit === undefined && cards.length === 0) {
+		return { ok: true, src: { note: `Active .rev ${found.file} has no fieldbus card${slot === undefined ? "" : ` in slot ${slot}`}; the map ran without card configuration. Pass cardRev to use another .rev.` } };
+	}
+	return { ok: true, src: { path: found.path, file: found.file, reason: found.reason, slot: cards[0]?.slot } };
 }
 
 const fieldbusMapTool: ToolDef = {
@@ -284,11 +329,9 @@ const fieldbusMapTool: ToolDef = {
 		if (!t.ok) return t.out;
 		const argv = ["fieldbus", "map", t.path];
 		const opt = (flag: string, v: unknown) => v === undefined || argv.push(flag, String(v));
-		if (input.cardRev !== undefined) {
-			const c = await target({ rev: input.cardRev }, "rev", ctx);
-			if (!c.ok) return c.out;
-			argv.push("--rev", c.path);
-		}
+		const card = await cardSource(input.cardRev, t.path, input.slot, ctx);
+		if (!card.ok) return card.out;
+		if (card.src.path) argv.push("--rev", card.src.path);
 		opt("--slot", input.slot);
 		opt("--swap", input.swap);
 		opt("--register-base", input.registerBase);
@@ -298,8 +341,11 @@ const fieldbusMapTool: ToolDef = {
 		opt("--input-size", input.inputSize);
 		const r = cliJson(argv, ctx.io);
 		if (!r.ok) return r.out;
-		const lists = (r.body.ports as Array<{ entries: unknown[] }>).map((p) => p.entries);
-		return fit(r.body, lists, ctx.maxChars ?? MAX_RESULT_CHARS, "irite_fieldbusMap", "Ask for the map of a smaller project.");
+		const body: Record<string, any> = { ...r.body };
+		if (card.src.path) body.revUsed = revUsed({ file: card.src.file as string, reason: card.src.reason as string }, { slot: (r.body.cardSource?.slot as number | undefined) ?? card.src.slot });
+		if (card.src.note) body.messages = [...((body.messages as unknown[]) ?? []), { severity: "info", code: "card-source-none", text: card.src.note }];
+		const lists = (body.ports as Array<{ entries: unknown[] }>).map((p) => p.entries);
+		return fit(body, lists, ctx.maxChars ?? MAX_RESULT_CHARS, "irite_fieldbusMap", "Ask for the map of a smaller project.");
 	},
 };
 
@@ -308,10 +354,11 @@ const fieldbusCardTool: ToolDef = {
 	kind: "read",
 	inputSchema: { type: "object", additionalProperties: false, properties: { rev: REV_PROP, slot: { ...SLOT_PROP, description: "Option-card slot 1..6. Optional: defaults to every slot that has a fieldbus card." } } },
 	async run(input, ctx) {
-		const t = await target(input, "rev", ctx);
+		const t = await target(input, ctx);
 		if (!t.ok) return t.out;
 		const r = cliJson(["fieldbus", "card", t.path, ...(input.slot === undefined ? [] : ["--slot", String(input.slot)])], ctx.io);
-		return r.ok ? done(r.body) : r.out;
+		const slots = r.ok ? (r.body.cards as Array<{ slot: number }>).map((c) => c.slot) : [];
+		return r.ok ? done({ ...r.body, revUsed: revUsed(t, { slots }) }) : r.out;
 	},
 };
 
@@ -333,7 +380,7 @@ const modbusReadTool: ToolDef = {
 			type: { type: "string", enum: ["int16", "uint16", "int32", "uint32", "real32"], description: "How to decode the registers (default uint16)." },
 			swap: SWAP_PROP,
 			map: { type: "string", description: "Project folder or main.src (inside the workspace): reads the range of the inferred toMaster entries and decodes each by name; replaces address, count and type." },
-			rev: { type: "string", description: "Only with map: path of the .rev (or project folder) inside the workspace whose fieldbus card config supplies the swap used for the map and the decoding (an explicit swap wins)." },
+			rev: { type: "string", description: "Only with map: path of the .rev (or project folder) inside the workspace whose fieldbus card config supplies the swap used for the map and the decoding (an explicit swap wins). Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev) when it holds a card." },
 			slot: SLOT_PROP,
 		},
 	},
@@ -348,27 +395,78 @@ const modbusReadTool: ToolDef = {
 		opt("--timeout-ms", input.timeoutMs);
 		opt("--type", input.type);
 		opt("--swap", input.swap);
+		let used: CardSource | undefined;
 		if (input.map !== undefined) {
 			const t = await projectDir(input.map, ctx);
 			if (!t.ok) return t.out;
 			argv.push("--map", t.path);
-			if (input.rev !== undefined) {
-				const c = await target({ rev: input.rev }, "rev", ctx);
-				if (!c.ok) return c.out;
-				argv.push("--rev", c.path);
-			}
+			const card = await cardSource(input.rev, t.path, input.slot, ctx);
+			if (!card.ok) return card.out;
+			if (card.src.path) argv.push("--rev", card.src.path);
 			opt("--slot", input.slot);
+			used = card.src;
 		} else if (input.rev !== undefined || input.slot !== undefined) {
 			return fail("rev and slot only apply together with map");
 		}
 		const r = cliResult(await runCliAsync(argv, ctx.io, { modbusRead: ctx.modbusRead }));
 		if (!r.ok) return r.out;
-		return done(r.body);
+		const body: Record<string, any> = { ...r.body };
+		if (used?.path) body.revUsed = revUsed({ file: used.file as string, reason: used.reason as string }, { slot: used.slot });
+		if (used?.note) body.cardSourceNote = used.note;
+		return done(body);
+	},
+};
+
+const probeTypes = ["INT16", "UINT16", "INT32", "UINT32", "UINT64", "INT8", "UINT8", "CHAR", "BOOL"];
+
+const modbusProbeSizeTool: ToolDef = {
+	name: "irite_modbusProbeSize",
+	kind: "read",
+	inputSchema: {
+		type: "object",
+		additionalProperties: false,
+		required: ["host", "base"],
+		properties: {
+			host: { type: "string", minLength: 1, maxLength: 253, description: "IP address or host name of the 1280 (Modbus TCP server)." },
+			port: { type: "integer", minimum: 1, maximum: 65535, description: "TCP port (default 502)." },
+			unit: { type: "integer", minimum: 0, maximum: 255, description: "Modbus unit id (default 1)." },
+			fn: { type: "string", enum: ["3", "4"], description: "Read function: 3 holding registers (default) or 4 input registers. Implied by a Modicon address." },
+			base: { type: "integer", minimum: 0, maximum: 465536, description: "First register of the image being probed: a 0-based protocol address (0..65535) or a Modicon 3xxxxx/4xxxxx register such as 400257 (sets fn). Required: it cannot be derived from the .rev." },
+			type: { type: "string", enum: probeTypes, description: "Element type of the card side (e.g. INT32). Optional with rev + slot + side (taken from FB.INPUT.TYPE / FB.OUTPUT.TYPE)." },
+			size: { type: "integer", minimum: 1, maximum: 65535, description: "FB.*.SIZE value to test. Optional with rev + slot + side (taken from the .rev)." },
+			rev: { type: "string", description: "Path of the .rev (or project folder) inside the workspace whose card supplies type and size. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev). Needs slot and side." },
+			slot: { type: "integer", minimum: 1, maximum: 6, description: "Option-card slot 1..6 of the card (with side)." },
+			side: { type: "string", enum: ["input", "output"], description: "Card side: input (master -> 1280) or output (1280 -> master)." },
+			timeoutMs: { type: "integer", minimum: 1, maximum: 600000, description: "Timeout in milliseconds (default 2000)." },
+		},
+	},
+	async run(input, ctx) {
+		const argv = ["modbus", "probe-size", "--host", String(input.host)];
+		const opt = (flag: string, v: unknown) => v === undefined || argv.push(flag, String(v));
+		opt("--port", input.port);
+		opt("--unit", input.unit);
+		opt("--fn", input.fn);
+		opt("--base", input.base);
+		opt("--type", input.type);
+		opt("--size", input.size);
+		opt("--timeout-ms", input.timeoutMs);
+		let t: (Target & { ok: true }) | undefined;
+		if (input.rev !== undefined || input.slot !== undefined || input.side !== undefined || input.type === undefined || input.size === undefined) {
+			const r = await target(input, ctx);
+			if (!r.ok) return r.out;
+			t = r;
+			argv.push("--rev", r.path);
+			opt("--slot", input.slot);
+			opt("--side", input.side);
+		}
+		const r = cliResult(await runCliAsync(argv, ctx.io, { modbusRead: ctx.modbusRead }));
+		if (!r.ok) return r.out;
+		return done(t ? { ...r.body, revUsed: revUsed(t, { slot: input.slot as number | undefined }) } : r.body);
 	},
 };
 
 /** Registration table: the vscode layer registers one tool per entry. T2 adds the write tools here. */
-export const TOOLS: readonly ToolDef[] = [screensTool, widgetsTool, diagnoseTool, dbSchemaTool, fieldbusMapTool, fieldbusCardTool, modbusReadTool, ...WRITE_TOOLS];
+export const TOOLS: readonly ToolDef[] = [screensTool, widgetsTool, diagnoseTool, dbSchemaTool, fieldbusMapTool, fieldbusCardTool, modbusReadTool, modbusProbeSizeTool, ...WRITE_TOOLS];
 
 /** Validates the input against the tool schema and runs it. Never throws. */
 export async function runTool(name: string, input: unknown, ctx: ToolContext): Promise<ToolOutput> {

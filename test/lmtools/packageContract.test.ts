@@ -40,7 +40,7 @@ describe("package.json languageModelTools contract", () => {
 	});
 	it("read tools declare no required input (except the device tool, which needs a host)", () => {
 		for (const def of TOOLS.filter((t) => t.kind === "read")) {
-			expect(def.inputSchema.required ?? []).toEqual(def.name === "irite_modbusRead" ? ["host"] : []);
+			expect(def.inputSchema.required ?? []).toEqual(def.name === "irite_modbusRead" ? ["host"] : def.name === "irite_modbusProbeSize" ? ["host", "base"] : []);
 		}
 	});
 });

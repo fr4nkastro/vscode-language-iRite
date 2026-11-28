@@ -5,6 +5,8 @@ import { runCli } from "../../src/cli/revCli";
 import { MAX_RESULT_CHARS, TOOLS, runTool } from "../../src/lmtools/tools";
 import type { ReadOptions } from "../../src/modbus/client";
 import type { LiveDiagnostic, ToolContext } from "../../src/lmtools/tools";
+/** The tool result minus the `revUsed` note (S6), to compare with the bare CLI JSON. */
+const sansRev = (b: Record<string, any>): Record<string, any> => { const { revUsed: _r, ...rest } = b; return rest; };
 
 const FIX = resolve(__dirname, "../fixtures");
 const DIAG = join(FIX, "diagnose");
@@ -25,7 +27,7 @@ const call = async (name: string, input: unknown, c: ToolContext = ctx()) => {
 describe("tool table", () => {
 	it("lists the read tools", () => {
 		const names = TOOLS.filter(t => t.kind === "read").map(t => t.name);
-		expect(names).toEqual(["irite_screens", "irite_widgets", "irite_diagnose", "irite_dbSchema", "irite_fieldbusMap", "irite_fieldbusCard", "irite_modbusRead"]);
+		expect(names).toEqual(["irite_screens", "irite_widgets", "irite_diagnose", "irite_dbSchema", "irite_fieldbusMap", "irite_fieldbusCard", "irite_modbusRead", "irite_modbusProbeSize"]);
 	});
 	it("rejects unknown tools", async () => {
 		const r = await call("irite_nope", {});
@@ -65,9 +67,9 @@ describe("path policy", () => {
 describe("irite_screens", () => {
 	it("equals the CLI JSON for an explicit rev and for the located project", async () => {
 		const expected = cli(["screens", join(DIAG, "main.rev")]);
-		expect((await call("irite_screens", { rev: join(DIAG, "main.rev") })).body).toEqual(expected);
-		expect((await call("irite_screens", {})).body).toEqual(expected);
-		expect((await call("irite_screens", { rev: DIAG })).body).toEqual(expected);
+		expect(sansRev((await call("irite_screens", { rev: join(DIAG, "main.rev") })).body)).toEqual(expected);
+		expect(sansRev((await call("irite_screens", {})).body)).toEqual(expected);
+		expect(sansRev((await call("irite_screens", { rev: DIAG })).body)).toEqual(expected);
 	});
 	it("reports an unreadable rev as a structured error", async () => {
 		const r = await call("irite_screens", { rev: join(FIX, "rev", "missing.rev") });
@@ -81,8 +83,8 @@ describe("irite_widgets", () => {
 	const screens: number[] = cli(["screens", rev]).screens.map((s: any) => s.number);
 	it("equals the CLI JSON for a screen and panel", async () => {
 		const n = screens[0];
-		expect((await call("irite_widgets", { rev, screen: n, panel: "12" })).body).toEqual(cli(["widgets", rev, "--screen", String(n), "--panel", "12"]));
-		expect((await call("irite_widgets", { rev, screen: n })).body).toEqual(cli(["widgets", rev, "--screen", String(n), "--panel", "7"]));
+		expect(sansRev((await call("irite_widgets", { rev, screen: n, panel: "12" })).body)).toEqual(cli(["widgets", rev, "--screen", String(n), "--panel", "12"]));
+		expect(sansRev((await call("irite_widgets", { rev, screen: n })).body)).toEqual(cli(["widgets", rev, "--screen", String(n), "--panel", "7"]));
 	});
 	it("defaults to the lowest screen with a note listing the others", async () => {
 		const r = await call("irite_widgets", { rev });
