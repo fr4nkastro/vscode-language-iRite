@@ -171,6 +171,12 @@ describe('renderProbe', () => {
 		expect(h).toMatch(/as elements[^]*consistent/);
 		expect(h).toMatch(/as registers[^]*contradicted/);
 	});
+	it('both inconclusive with a note when the device answers every address', async () => {
+		const h = renderProbe({ kind: 'result', side: 'output', result: await probe(1000) });
+		expect(h).toMatch(/as registers[^]*inconclusive/);
+		expect(h).toMatch(/as elements[^]*inconclusive/);
+		expect(h).toContain('may not enforce the image size');
+	});
 	it('inconclusive when the device is unreachable', async () => {
 		const plan = planProbe({ base: 256, fn: 3, type: 'INT32', size: 20 });
 		const read = async (): Promise<ReadResult> => ({ ok: false, error: { kind: 'connection', message: 'refused <x>', code: 'ECONNREFUSED' } }) as ReadResult;

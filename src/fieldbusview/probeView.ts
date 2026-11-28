@@ -30,6 +30,7 @@ export function renderProbe(s: ProbeState): string {
 	}).join('');
 	const notes = [
 		r.allConnectionFailed ? '<p class="err">The probe could not connect to the device: every read failed, so both readings stay inconclusive.</p>' : '',
+		r.note ? `<p class="warn">${esc(r.note)}</p>` : '',
 		r.distinguishable ? '' : '<p class="warn">Both readings cover the same registers (one register per element): the probe cannot tell them apart.</p>',
 	].join('');
 	return `<p class="muted">Probe of the ${esc(s.side)} size: evidence: device (read only, FC03/FC04). Not saved anywhere; the card setting is unchanged and the unit stays unconfirmed.</p>${notes}

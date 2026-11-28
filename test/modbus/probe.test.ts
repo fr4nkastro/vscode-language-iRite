@@ -66,6 +66,9 @@ describe("runProbe classification", () => {
 	it("elements consistent, registers contradicted (first past answers)", async () => {
 		expect(await kinds({ 296: exc(2) })).toEqual(["contradicted", "consistent"]);
 	});
+	it("inconclusive for both when the device answers every address (no image bounds enforced)", async () => {
+		expect(await kinds({})).toEqual(["inconclusive", "inconclusive"]);
+	});
 	it("contradicted when the last register inside returns 02", async () => {
 		expect(await kinds({ 275: exc(2), 276: exc(2), 295: exc(2), 296: exc(2) })).toEqual(["contradicted", "contradicted"]);
 	});

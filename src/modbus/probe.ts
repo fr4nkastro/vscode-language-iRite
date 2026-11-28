@@ -114,6 +114,8 @@ export interface ProbeResult {
   distinguishable: boolean;
   /** Every read failed with a connection error. */
   allConnectionFailed: boolean;
+  /** Set when every read answered: the device does not reject addresses past either end, so it may not enforce the image size. */
+  note?: string;
 }
 
 const isIllegalAddress = (r: ProbeReadResult): boolean => r.outcome === 'exception' && r.exception?.code === 2;
@@ -134,9 +136,11 @@ export async function runProbe(plan: ProbePlan, read: ProbeReader, conn: ProbeCo
     else reads.push({ ...base, outcome: 'error', errorKind: res.error.kind, message: res.error.message });
   }
   const find = (role: PlannedRead['role'], address: number) => reads.find((r) => r.role === role && r.address === address) as ProbeReadResult;
+  // A device that answers every address (no exception anywhere) gives no evidence about the image end.
+  const noBounds = reads.length > 0 && reads.every((r) => r.outcome === 'answered');
   const result = (k: Interpretation): InterpretationResult => {
     const i = plan.interpretations[k];
-    return { ...i, verdict: classify(find('lastInside', i.lastInside), find('firstPast', i.firstPast)) };
+    return { ...i, verdict: noBounds ? 'inconclusive' : classify(find('lastInside', i.lastInside), find('firstPast', i.firstPast)) };
   };
   return {
     evidence: 'device',
@@ -145,5 +149,6 @@ export async function runProbe(plan: ProbePlan, read: ProbeReader, conn: ProbeCo
     interpretations: { registers: result('registers'), elements: result('elements') },
     distinguishable: plan.interpretations.registers.registers !== plan.interpretations.elements.registers,
     allConnectionFailed: reads.length > 0 && reads.every((r) => r.errorKind === 'connection'),
+    ...(noBounds ? { note: 'The device answered every address, also past both ends: it may not enforce the image size, so the probe cannot tell the unit.' } : {}),
   };
 }
