@@ -87,12 +87,39 @@ build engine through [Wine](https://www.winehq.org/) instead:
     Linux, filesystem paths are case-sensitive — make sure the casing
     matches the files on disk exactly.
 
+### Active .rev
+
+A project folder (the one with `main.src`) can hold several `.rev` files. The
+Fieldbus Suite, database diagram / schema editor, screen preview, screen
+editor, call map, **Regenerate main.iri** and **Generate Documentation** share
+one active `.rev`, resolved in this order: explicit file (explorer menu or the
+custom editor's file) -> saved selection -> `main.rev` -> the only `.rev` ->
+ask (quick pick; the pick is saved).
+
+-   The selection is saved per project (workspace state) and survives reopening
+    panels and restarting VS Code. A saved file that no longer exists falls
+    back to the order above.
+-   **iRite: Select active .rev** (quick pick of every `.rev` of the folder) and
+    a status bar item showing the active file.
+-   The Fieldbus Suite, ERD, screen preview and call map panels have a dropdown
+    at the top listing the folder's `.rev` files. Choosing one switches both
+    the file shown and the file written, and the panel recomputes; open panels
+    follow a change made elsewhere. In the Fieldbus Suite each entry shows its
+    fieldbus slots (`scale.a.rev — fieldbus: slot 1`, `scale.b.rev — no
+    fieldbus card`).
+-   Write confirmations (Fieldbus Save / Add card, schema save, screen editor
+    save, regenerate `main.iri`) and the documentation result message name the
+    `.rev`.
+-   The headless CLI and the Language Model tools are unchanged: they receive
+    the `.rev` explicitly (`--rev` / `rev`).
+
 ### Screen preview
 
 Run **iRite: Preview Screens** from the Command Palette, or right-click a
 `.rev` file in the explorer (or use the editor-title button on a `.rev`).
-Without a `.rev` argument the extension looks for one next to the active
-file (walking upwards) or in the workspace.
+Without a `.rev` argument it uses the active `.rev` of the project (see
+"Active .rev"); without a project it looks next to the active file (walking
+upwards) or in the workspace.
 
 It shows every 1280 screen of the project (widgets from the `.rev`, images
 from `sdimages/`), a screen selector and an "All screens" thumbnail grid.
@@ -429,10 +456,9 @@ Run **iRite: Show Database Diagram** for a project containing `main.src`.
 The diagram opens read-only with **Edit schema** off; enable it to edit the
 project's `.rev` database schema in the diagram. **iRite: Edit Database Schema**
 opens the same ERD in edit mode. Without a `.rev`, the diagram remains available,
-but schema editing is disabled with a message. The write target is the unique
-`main.rev` (case-insensitive), or the only `.rev` when no `main.rev` exists.
-Multiple matching `main.rev` names or multiple alternatives without `main.rev`
-leave the diagram readable but disable editing. The confirmation names the target.
+but schema editing is disabled with a message. The write target is the
+active `.rev` (see "Active .rev"); the panel dropdown switches it. The
+confirmation names the target file.
 
 Add, rename or delete tables; edit record limits; and add, rename, delete or
 reorder columns and edit their type and size. The picker and diagram show
