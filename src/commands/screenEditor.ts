@@ -43,6 +43,7 @@ import { buildScreenView } from "../preview/screenModel";
 import type { WidgetView } from "../preview/screenModel";
 import { parseRev } from "../rev";
 import type { RevModel } from "../rev";
+import { saveConfirmWarning } from "../revselect/messages";
 import { locateRev } from "./previewScreens";
 import { offerRegenerate } from "./regenerateIri";
 
@@ -406,7 +407,7 @@ class ScreenEditorProvider implements vscode.CustomEditorProvider<RevDocument> {
 			return;
 		}
 		const ok = "Save and keep a backup";
-		const pick = await vscode.window.showWarningMessage(WARNING, { modal: true, detail: WARNING_DETAIL }, ok);
+		const pick = await vscode.window.showWarningMessage(saveConfirmWarning(WARNING, doc.uri.fsPath), { modal: true, detail: WARNING_DETAIL }, ok);
 		if (pick !== ok) {
 			throw new Error("iRite: save cancelled, the .rev was not modified.");
 		}

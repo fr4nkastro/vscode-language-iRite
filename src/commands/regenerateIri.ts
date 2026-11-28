@@ -5,7 +5,9 @@ import * as vscode from "vscode";
 import { generateMainIri } from "../iri/generateIri";
 import { regenerateIri, targetIriPath, type RegenerateFs } from "../iri/regenerate";
 import { parseRev } from "../rev";
+import { regenerateConfirm } from "../revselect/messages";
 import { locateMainSrc } from "./locateProject";
+import { revSelection } from "./revSelection";
 
 export const REGENERATE_COMMAND = "irite.regenerateIri";
 export const REGENERATE_BUTTON = "Regenerate main.iri";
@@ -33,8 +35,8 @@ async function locateRevPath(arg: unknown): Promise<string | undefined> {
 	if (!mainSrc) {
 		return undefined;
 	}
-	const rev = path.join(path.dirname(mainSrc), "main.rev");
-	return fs.existsSync(rev) ? rev : undefined;
+	const r = await revSelection.resolve(path.dirname(mainSrc), { interactive: true });
+	return r.path;
 }
 
 export function registerRegenerateIri(context: vscode.ExtensionContext): void {
@@ -42,15 +44,12 @@ export function registerRegenerateIri(context: vscode.ExtensionContext): void {
 		vscode.commands.registerCommand(REGENERATE_COMMAND, async (arg?: unknown) => {
 			const rev = await locateRevPath(arg);
 			if (!rev) {
-				void vscode.window.showErrorMessage("iRite: no .rev file found. Open a project containing main.rev.");
+				void vscode.window.showErrorMessage("iRite: no .rev file found. Open a project containing a .rev file.");
 				return;
 			}
 			const target = targetIriPath(rev);
-			const choice = await vscode.window.showWarningMessage(
-				`Regenerate ${path.basename(target)} from ${path.basename(rev)}?`,
-				{ modal: true, detail: `${path.basename(target)} is replaced with the file generated from the .rev. A backup of the previous file is kept next to it.` },
-				"Regenerate",
-			);
+			const confirm = regenerateConfirm(rev, target);
+			const choice = await vscode.window.showWarningMessage(confirm.message, { modal: true, detail: confirm.detail }, "Regenerate");
 			if (choice !== "Regenerate") {
 				return;
 			}
