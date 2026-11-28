@@ -15,7 +15,11 @@ vi.mock('vscode', () => ({
  RelativePattern: class {}, ViewColumn: {Beside: 2},
 }));
 vi.mock('../../src/commands/engine', () => ({checkRevolutionInstalled() {}, registerEngineCommands() {}}));
-vi.mock('../../src/commands/revSelection', () => ({registerRevSelection() {}}));
+vi.mock('../../src/commands/revSelection', async () => {
+ const fs = await import('node:fs');
+ const { makeRevSelection } = await import('./revSelectionFake');
+ return {registerRevSelection() {}, revSelection: makeRevSelection(d => fs.readdirSync(d))};
+});
 vi.mock('../../src/commands/lmTools', () => ({registerLmTools() {}}));
 vi.mock('../../src/commands/previewScreens', () => ({registerPreviewCommands() {}}));
 vi.mock('../../src/commands/screenEditor', () => ({registerScreenEditor() {}}));

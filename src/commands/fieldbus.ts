@@ -21,8 +21,10 @@ import type { LiveState } from '../fieldbusview/live';
 import { parseFieldbusMessage } from '../fieldbusview/messages';
 import type { FieldbusMessage, LiveParams } from '../fieldbusview/messages';
 import { buildFieldbusView } from '../fieldbusview/model';
+import { buildFieldbusLabels, renderRevPicker, renderRevPickerInner , explicitRevArg } from '../fieldbusview/revPicker';
 import type { FieldbusView } from '../fieldbusview/model';
 import { locateMainSrc, readText } from './locateProject';
+import { revSelection } from './revSelection';
 
 const VIEW_TYPE = 'irite.fieldbus';
 const SAVE_LABEL = 'Save and keep a backup';
@@ -37,8 +39,7 @@ class FieldbusPanel {
 	private project: IriteProjectModel | undefined;
 	private view: FieldbusView | undefined;
 	private target: string | undefined;
-	private writable: string | undefined;
-	private ambiguous = false;
+	private revPath: string | undefined;
 	private bytes: Buffer | undefined;
 	private slot: number | undefined;
 	private editing = false;
@@ -46,7 +47,8 @@ class FieldbusPanel {
 	private busy = false;
 	private disposed = false;
 
-	private constructor(private readonly panel: vscode.WebviewPanel, private readonly mainSrc: string) {
+	private constructor(private readonly panel: vscode.WebviewPanel, private readonly mainSrc: string, initialRev: string | undefined) {
+		this.revPath = initialRev;
 		const dir = path.dirname(mainSrc);
 		const schedule = (): void => {
 			clearTimeout(this.refreshTimer);
@@ -54,9 +56,14 @@ class FieldbusPanel {
 		};
 		for (const glob of ['*.rev', '**/*.iri', '**/*.src']) {
 			const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, glob));
-			w.onDidChange(schedule); w.onDidCreate(schedule); w.onDidDelete(schedule);
+			w.onDidChange(schedule);
+			w.onDidCreate(() => { if (glob === '*.rev') this.refreshList(); schedule(); });
+			w.onDidDelete(() => { if (glob === '*.rev') this.refreshList(); schedule(); });
 			this.watchers.push(w);
 		}
+		this.watchers.push(revSelection.onDidChange(e => {
+			if (path.resolve(e.projectDir).toLowerCase() === path.resolve(dir).toLowerCase()) void this.follow(e.revPath);
+		}));
 		panel.webview.onDidReceiveMessage((m: unknown) => { void this.onMessage(m); });
 		panel.onDidDispose(() => {
 			this.disposed = true;
@@ -68,22 +75,59 @@ class FieldbusPanel {
 		this.render();
 	}
 
-	static open(mainSrc: string): void {
+	static async open(mainSrc: string, explicit?: string): Promise<void> {
 		const key = mainSrc.toLowerCase();
 		const existing = FieldbusPanel.panels.get(key);
-		if (existing) { existing.panel.reveal(); return; }
+		if (existing) {
+			existing.panel.reveal();
+			if (explicit) await revSelection.set(path.dirname(mainSrc), explicit);
+			return;
+		}
+		const resolved = await revSelection.resolve(path.dirname(mainSrc), { explicit, interactive: true });
+		if (FieldbusPanel.panels.has(key)) { FieldbusPanel.panels.get(key)!.panel.reveal(); return; }
 		const panel = vscode.window.createWebviewPanel(VIEW_TYPE, `Fieldbus: ${path.basename(path.dirname(mainSrc))}`, vscode.ViewColumn.Beside, { enableScripts: true, retainContextWhenHidden: true });
-		FieldbusPanel.panels.set(key, new FieldbusPanel(panel, mainSrc));
+		FieldbusPanel.panels.set(key, new FieldbusPanel(panel, mainSrc, resolved.path));
 	}
 
-	private selectTarget(): void {
+	/** Keeps the panel's file while it is still listed; otherwise takes the shared selection. */
+	private pickTarget(): void {
 		const dir = path.dirname(this.mainSrc);
-		const names = fs.readdirSync(dir).filter(n => /\.rev$/i.test(n)).sort((a, b) => (a.toLowerCase() === 'main.rev' ? -1 : b.toLowerCase() === 'main.rev' ? 1 : a.localeCompare(b)));
-		const preferred = names.filter(n => n.toLowerCase() === 'main.rev');
-		const writable = preferred.length === 1 ? preferred[0] : preferred.length === 0 && names.length === 1 ? names[0] : undefined;
-		this.target = names[0] ? path.join(dir, names[0]) : undefined;
-		this.writable = writable ? path.join(dir, writable) : undefined;
-		this.ambiguous = names.length > 0 && !writable;
+		const listed = revSelection.list(dir).some(e => e.path.toLowerCase() === this.revPath?.toLowerCase());
+		if (!listed) this.revPath = revSelection.peek(dir).path;
+		this.target = this.revPath;
+	}
+
+	private pickerHtml(inner = false): string {
+		const entries = revSelection.list(path.dirname(this.mainSrc));
+		return (inner ? renderRevPickerInner : renderRevPicker)(entries, this.revPath, buildFieldbusLabels(entries, f => fs.readFileSync(f)));
+	}
+
+	/** The `.rev` list changed (file added/removed): refresh the dropdown without touching edit state. */
+	private refreshList(): void {
+		if (!this.disposed) this.post({ type: 'revList', html: this.pickerHtml(true) });
+	}
+
+	/** The shared selection changed (here or elsewhere): confirm discarding staged edits, then re-render from that file. */
+	private async follow(revPath: string): Promise<void> {
+		if (this.disposed || this.busy || revPath.toLowerCase() === this.revPath?.toLowerCase()) return;
+		if (this.staged && !(await this.confirmDiscard(revPath))) { this.post({ type: 'revSelectReset', path: this.revPath }); return; }
+		this.revPath = revPath;
+		this.slot = undefined;
+		this.render();
+	}
+
+	private async confirmDiscard(next: string): Promise<boolean> {
+		const label = 'Discard and switch';
+		return (await vscode.window.showWarningMessage(`Switch to ${path.basename(next)}? The staged fieldbus edits for ${path.basename(this.target ?? '')} are not saved and will be discarded.`, { modal: true }, label)) === label;
+	}
+
+	private async selectRev(revPath: string): Promise<void> {
+		if (this.busy) { this.post({ type: 'revSelectReset', path: this.revPath }); return; }
+		if (this.staged) {
+			if (!(await this.confirmDiscard(revPath))) { this.post({ type: 'revSelectReset', path: this.revPath }); return; }
+			this.staged = undefined;
+		}
+		if (!(await revSelection.set(path.dirname(this.mainSrc), revPath))) this.post({ type: 'revSelectReset', path: this.revPath });
 	}
 
 	private render(): void {
@@ -91,7 +135,7 @@ class FieldbusPanel {
 		this.staged = undefined;
 		try {
 			this.project = loadIriteProject(this.mainSrc, readText);
-			this.selectTarget();
+			this.pickTarget();
 			let rev;
 			this.bytes = undefined;
 			try { this.bytes = this.target ? fs.readFileSync(this.target) : undefined; } catch { /* map stays available */ }
@@ -103,6 +147,7 @@ class FieldbusPanel {
 				nonce: crypto.randomBytes(16).toString('base64'),
 				title: `Fieldbus Suite: ${path.basename(path.dirname(this.mainSrc))}`,
 				addCardBlocked: this.addCardBlocked(),
+				revPicker: this.pickerHtml(),
 			});
 		} catch (e) {
 			this.panel.webview.html = '<!DOCTYPE html><html><body>Could not render the Fieldbus Suite.</body></html>';
@@ -119,6 +164,7 @@ class FieldbusPanel {
 		if (!msg) return;
 		switch (msg.type) {
 			case 'open': return this.open(msg);
+			case 'selectRev': return this.selectRev(msg.path);
 			case 'selectSlot': this.slot = msg.slot; this.render(); return;
 			case 'setEditing': this.editing = msg.editing && !!this.view?.selected; if (!msg.editing) this.staged = undefined; return;
 			case 'apply': return this.apply(msg);
@@ -147,9 +193,7 @@ class FieldbusPanel {
 	private apply(msg: Extract<FieldbusMessage, { type: 'apply' }>): void {
 		this.staged = undefined;
 		if (!this.editing || !this.bytes) return this.editReply('<p class="err">Turn Edit on first.</p>', false);
-		if (!this.writable || this.writable !== this.target) {
-			return this.editReply(`<p class="err">${this.ambiguous ? 'Several .rev files make the write target ambiguous' : 'No .rev to write'}; editing is disabled.</p>`, false);
-		}
+		if (!this.target) return this.editReply('<p class="err">No .rev to write; editing is disabled.</p>', false);
 		const card = readFieldbusCards(parseRev(this.bytes.toString('utf8'))).find(c => c.slot === msg.slot);
 		if (!card) return this.editReply('<p class="err">That slot has no fieldbus card configuration; adding cards is not supported.</p>', false);
 		const edits: FieldbusEdit[] = msg.edits.map(e => ({ slot: msg.slot, key: e.key, value: e.value }));
@@ -165,10 +209,10 @@ class FieldbusPanel {
 	}
 
 	private async save(): Promise<void> {
-		const target = this.writable;
+		const target = this.target;
 		const original = this.bytes;
 		const edits = this.staged;
-		if (this.busy || !target || !original || !edits || target !== this.target) return this.editReply('<p class="err">Nothing to save.</p>', false);
+		if (this.busy || !target || !original || !edits) return this.editReply('<p class="err">Nothing to save.</p>', false);
 		this.busy = true;
 		let backup = '';
 		try {
@@ -203,10 +247,9 @@ class FieldbusPanel {
 
 	// ---- add a card (S7) --------------------------------------------------------------------------------------
 
-	/** Why a card cannot be added now (no readable .rev, or no single write target), else undefined. */
+	/** Why a card cannot be added now (no readable .rev), else undefined. */
 	private addCardBlocked(): string | undefined {
 		if (!this.bytes) return 'there is no readable .rev next to main.src';
-		if (!this.writable || this.writable !== this.target) return this.ambiguous ? 'several .rev files make the write target ambiguous' : 'there is no .rev to write';
 		return undefined;
 	}
 
@@ -215,7 +258,7 @@ class FieldbusPanel {
 	}
 
 	private async addCard(slot: number): Promise<void> {
-		const target = this.writable;
+		const target = this.target;
 		const original = this.bytes;
 		const blocked = this.addCardBlocked();
 		if (this.busy || !target || !original || blocked) return this.addReply(`<p class="err">${esc(blocked ?? 'Busy or nothing to save; try again.')}.</p>`);
@@ -304,6 +347,7 @@ export function registerFieldbusCommand(context: vscode.ExtensionContext): void 
 	context.subscriptions.push(vscode.commands.registerCommand('irite.fieldbus', async (arg?: unknown) => {
 		const main = await locateMainSrc(arg);
 		if (!main) { void vscode.window.showErrorMessage('iRite: no main.src found. Open a project containing main.src.'); return; }
-		FieldbusPanel.open(main);
+		const explicit = explicitRevArg(arg);
+		await FieldbusPanel.open(main, explicit);
 	}));
 }

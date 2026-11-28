@@ -3,6 +3,7 @@ import type { FieldbusEntry, FieldbusPortMap } from '../fieldbus';
 import type { CardView, FieldbusView, FieldView } from './model';
 import { esc } from './live';
 import { POLL_MIN_MS } from './messages';
+import { REV_PICKER_SCRIPT } from './revPicker';
 
 export interface FieldbusHtmlOptions {
 	nonce: string;
@@ -10,6 +11,8 @@ export interface FieldbusHtmlOptions {
 	title?: string;
 	/** Why a card cannot be added (no single writable .rev); the add control is replaced by this text. */
 	addCardBlocked?: string;
+	/** `renderRevPicker(...)` markup: the active-.rev dropdown shown at the top. */
+	revPicker?: string;
 }
 
 const UNVERIFIED = 'Saving edits the .rev (backup first, ConfigHash recomputed) and is unverified in Revolution and on a 1280: open the file in Revolution and test on an indicator before relying on it.';
@@ -120,10 +123,11 @@ window.addEventListener('message', e => {
   if (m.type === 'live') $('liveResult').innerHTML = m.html;
   else if (m.type === 'addResult') { if ($('addMsg')) $('addMsg').innerHTML = m.html; }
   else if (m.type === 'editResult') { $('editMsg').innerHTML = m.html; $('save').disabled = !m.canSave; }
-});`;
+});
+${REV_PICKER_SCRIPT}`;
 
 export function renderFieldbusHtml(view: FieldbusView, o: FieldbusHtmlOptions): string {
 	const n = esc(o.nonce);
 	const csp = `default-src 'none'; style-src 'nonce-${n}'; script-src 'nonce-${n}'`;
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${esc(o.title ?? 'iRite: Fieldbus Suite')}</title><style nonce="${n}">${STYLE}</style></head><body><h1>${esc(o.title ?? 'iRite: Fieldbus Suite')}</h1>${cardSection(view, o)}${mapSection(view)}${liveSection(view)}<script nonce="${n}">${SCRIPT}</script></body></html>`;
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><title>${esc(o.title ?? 'iRite: Fieldbus Suite')}</title><style nonce="${n}">${STYLE}</style></head><body><h1>${esc(o.title ?? 'iRite: Fieldbus Suite')}</h1>${o.revPicker ?? ''}${cardSection(view, o)}${mapSection(view)}${liveSection(view)}<script nonce="${n}">${SCRIPT}</script></body></html>`;
 }

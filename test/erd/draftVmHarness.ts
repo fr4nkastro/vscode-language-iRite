@@ -15,7 +15,7 @@ export function harness(startEditing = true, inputSchema: DbSchema = schema) {
  nodes['edit-view'].querySelector=(s:string)=>s==='[data-detail]' ? {dataset:{table:'draft-1'}} : s.includes('filterTables') ? filter : null;
  nodes['edit-view'].querySelectorAll=(s:string)=>s==='[data-action]' ? focusable : s.startsWith('.draft-list') ? list : [];
  nodes['edit-view'].contains=(node:any)=>!!node?.dataset;
- const window={addEventListener(type:string,fn:Function){(listeners.window ??= {})[type]=fn;}};
+ const window={addEventListener(type:string,fn:Function){const w=(listeners.window ??= {}); const prev=w[type]; w[type]=prev ? (...args:unknown[])=>{prev(...args); return fn(...args);} : fn;}}; // like a browser: several listeners per event
  const html=renderErdHtml({tables:[],relations:[],diagnostics:[]},{cspSource:'vscode:',nonce:'abc',title:'x',generation:7,editor:{schema:inputSchema,startEditing}});
  runInNewContext(html.match(/<script nonce="abc">([\s\S]*?)<\/script>/)![1],{document:doc,window,acquireVsCodeApi:()=>({postMessage:(m:any)=>posts.push(m)})});
  const draft=new ErdDraft(inputSchema);

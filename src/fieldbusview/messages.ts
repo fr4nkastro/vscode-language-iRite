@@ -1,5 +1,6 @@
 /** Webview -> host message validation for the Fieldbus Suite panel. Pure. Only reads exist on the Modbus side. */
 import type { DataType, SwapMode } from '../modbus/decode';
+import { parseSelectRevMessage } from '../revselect/revSelection';
 
 export const POLL_MIN_MS = 250;
 export const POLL_MAX_MS = 3_600_000;
@@ -28,6 +29,7 @@ export type FieldbusMessage =
 	| { type: 'setEditing'; editing: boolean }
 	| { type: 'apply'; slot: number; edits: { key: string; value: string }[] }
 	| { type: 'save' }
+	| { type: 'selectRev'; path: string }
 	| { type: 'addCard'; slot: number }
 	| { type: 'stop' }
 	| ({ type: 'readOnce' } & LiveParams)
@@ -57,6 +59,7 @@ export function parseFieldbusMessage(raw: unknown): FieldbusMessage | undefined 
 	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
 	const m = raw as Record<string, unknown>;
 	switch (m.type) {
+		case 'selectRev': return parseSelectRevMessage(raw);
 		case 'save': return onlyKeys(m, ['type']) ? { type: 'save' } : undefined;
 		case 'addCard': return onlyKeys(m, ['type', 'slot']) && int(m.slot, 1, 6) ? { type: 'addCard', slot: m.slot } : undefined;
 		case 'stop': return onlyKeys(m, ['type']) ? { type: 'stop' } : undefined;

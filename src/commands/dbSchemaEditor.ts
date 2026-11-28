@@ -11,6 +11,8 @@ import { atomicDbWrite, saveDatabase } from '../dbschema/workflow';
 import { parseRev } from '../rev';
 import { locateMainSrc } from './locateProject';
 import { offerRegenerate } from './regenerateIri';
+import { explicitRevArg } from '../fieldbusview/revPicker';
+import { revSelection } from './revSelection';
 
 const saving = new Set<string>();
 export function registerDbSchemaEditor(context: vscode.ExtensionContext): void {
@@ -18,7 +20,9 @@ export function registerDbSchemaEditor(context: vscode.ExtensionContext): void {
   try {
    const main = await locateMainSrc(arg);
    if (!main) throw new Error('No project main.src found.');
-   const target = path.join(path.dirname(main), 'main.rev');
+   const explicit = explicitRevArg(arg);
+   const target = (await revSelection.resolve(path.dirname(main), {explicit, interactive:true})).path;
+   if (!target) throw new Error('No .rev file found in the project folder.');
    let bytes = fs.readFileSync(target);
    let model = createDbSchema(parseRev(bytes.toString('utf8')));
    let hint = '';
@@ -42,7 +46,7 @@ export function registerDbSchemaEditor(context: vscode.ExtensionContext): void {
      try {
       const saved = await saveDatabase(bytes, model, {
        read: () => fs.readFileSync(target),
-       confirm: async () => (await vscode.window.showWarningMessage('Save database schema to .rev?', {modal:true, detail:'A backup is made first and ConfigHash is recomputed. Verify the result in Revolution and on a test indicator. main.iri is not written by saving: use "iRite: Regenerate main.iri from .rev" afterwards (a backup of main.iri is kept). Renamed, deleted or reordered fields can break existing code.'}, 'Save and keep a backup')) === 'Save and keep a backup',
+       confirm: async () => (await vscode.window.showWarningMessage(`Save database schema to ${path.basename(target)}?`, {modal:true, detail:'A backup is made first and ConfigHash is recomputed. Verify the result in Revolution and on a test indicator. main.iri is not written by saving: use "iRite: Regenerate main.iri from .rev" afterwards (a backup of main.iri is kept). Renamed, deleted or reordered fields can break existing code.'}, 'Save and keep a backup')) === 'Save and keep a backup',
        backup: () => { backup = backupPath(target, fs.existsSync, new Date()); fs.copyFileSync(target, backup, fs.constants.COPYFILE_EXCL); },
        noChanges: () => { void vscode.window.showInformationMessage('iRite: No database schema changes to save.'); },
        write: next => {
