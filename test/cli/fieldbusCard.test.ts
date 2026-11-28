@@ -47,7 +47,8 @@ describe("cli: fieldbus card", () => {
 		expect(c.editableKeys).not.toContain("FB.PRODUCTNAME");
 		expect(c.settings).toMatchObject({ keySet: "v310", dataFormat: "IRITE", byteSwap: "BYTE", input: { type: "INT32", size: 12 } });
 		expect(c.config).toEqual({ swap: "Byte", inputType: "int32", outputType: "int32" });
-		expect(c.warnings.join("\n")).toContain("UNCONFIRMED");
+		expect(c.messages.map((m: { text: string }) => m.text).join("\n")).toMatch(/unconfirmed/i);
+		expect(c.sizeInterpretations.length).toBeGreaterThan(0);
 	});
 
 	it("--slot selects one card; a slot without a card exits 1; v308 cards are typed too", () => {

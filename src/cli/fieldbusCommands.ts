@@ -9,18 +9,22 @@
  *   fieldbus add-card <file.rev> --slot n [--write] [--expect-hash h] [--dry-run]   (WRITE, dry-run by default; slot with HARDWARE code 0 only)
  *   fieldbus map  <projectDir|main.src> [--rev file.rev [--slot n]] [--swap S] [--register-base n] [--output-type t] [--output-size n] [--input-type t] [--input-size n]
  *   modbus read   --host ip [--port 502] [--unit 1] [--fn 3|4] --address n --count n [--timeout-ms 2000] [--type t] [--swap S]
+ *   modbus probe-size --host ip [--port 502] [--unit 1] [--fn 3|4] --base n (--type t --size n | --rev file.rev --slot n --side input|output) [--timeout-ms 2000]
+ *     (read-only FC03/FC04 probe of the unit of FB.INPUT/OUTPUT.SIZE, evidence "device", never persisted; exit 0 when it ran, 1 when every read failed to connect, 2 usage)
  *   modbus read   --host ip --map <projectDir|main.src> [--rev file.rev [--slot n]] [...]   (range of the inferred toMaster entries, decoded by name)
  * Success is JSON on stdout (exit 0); errors are JSON `{ ok:false, command, error }`: 1 not readable / device
  * unreachable or answering with an error, 2 usage.
  */
 import * as path from "node:path";
-import { inferFieldbusMap } from "../fieldbus";
+import { compareSizeWithMap, inferFieldbusMap } from "../fieldbus";
 import { fieldbusCardConfig } from "../fieldbus/cardConfig";
-import type { FieldbusCardConfig, FieldbusEntry, FieldbusInference } from "../fieldbus";
+import type { FieldbusCardConfig, FieldbusEntry, FieldbusInference, FieldbusMessage, FieldbusSizeInterpretation } from "../fieldbus";
 import { loadIriteProject } from "../irite";
 import { readRegisters } from "../modbus/client";
 import type { ModbusError, ReadOptions, ReadResult } from "../modbus/client";
 import { MAX_QUANTITY } from "../modbus/frame";
+import { PROBE_TYPES, ProbeError, planProbe, registersPerElement, runProbe } from "../modbus/probe";
+import type { ProbeType } from "../modbus/probe";
 import { parseRev } from "../rev";
 import { readConfigHash } from "../rev/configHash";
 import { fieldbusRaw, fieldbusSettings, fieldbusSpecs, readFieldbusCards } from "../rev/fieldbus";
@@ -113,6 +117,8 @@ interface RevCard {
 	slot: number;
 	config: FieldbusCardConfig;
 	warnings: string[];
+	messages: FieldbusMessage[];
+	sizeInterpretations: FieldbusSizeInterpretation[];
 }
 
 /** The card of `--rev` (slot given, or the lowest slot with a card) mapped to the inference config. */
@@ -133,7 +139,7 @@ function cardFromRev(revFile: string, slot: number | undefined, io: CliIo, comma
 	const m = fieldbusCardConfig(card);
 	const warnings = [...m.warnings];
 	if (slot === undefined && cards.length > 1) warnings.push(`${cards.length} slots have a fieldbus card (${cards.map((c) => c.slot).join(", ")}); using slot ${card.slot}, pass --slot to choose`);
-	return { slot: card.slot, config: m.config, warnings };
+	return { slot: card.slot, config: m.config, warnings, messages: m.messages, sizeInterpretations: m.sizeInterpretations };
 }
 
 /** Card config for the inference: the `.rev` card (when `--rev`) with the manual options winning. */
@@ -165,6 +171,8 @@ function describeCard(card: FieldbusCard) {
 		settings: fieldbusSettings(card),
 		config: m.config,
 		sizes: m.sizes,
+		sizeInterpretations: m.sizeInterpretations,
+		messages: m.messages,
 		warnings: m.warnings,
 	};
 }
@@ -344,12 +352,118 @@ export function runFieldbusCommand(argv: string[], io: CliIo): CliResult {
 	const r = inferFrom(s.positional[0], io, command, config);
 	if ("code" in r) return r;
 	return json(EXIT.OK, {
-		ok: true, command, project: r.mainSrc, config, ports: r.inference.ports, warnings: r.inference.warnings,
-		...(src.rev ? { cardSource: { rev: src.revFile, slot: src.rev.slot, warnings: src.rev.warnings } } : {}),
+		ok: true, command, project: r.mainSrc, config, ports: r.inference.ports, messages: r.inference.messages ?? [], warnings: r.inference.warnings,
+		...(src.rev
+			? {
+					cardSource: {
+						rev: src.revFile, slot: src.rev.slot, warnings: src.rev.warnings, messages: src.rev.messages,
+						sizeInterpretations: src.rev.sizeInterpretations,
+						sizeVsMap: r.inference.ports.flatMap((pm) => compareSizeWithMap(src.rev!.sizeInterpretations, pm)),
+					},
+				}
+			: {}),
 	});
 }
 
 const modbusFailure = (command: string, e: ModbusError): CliResult => json(EXIT.READ, { ok: false, command, error: e.message, kind: e.kind, ...("code" in e ? { code: e.code } : {}) });
+
+/** `--base`: a 0-based address (0..65535) or a Modicon 3xxxxx/4xxxxx register (which fixes the function). */
+function resolveBase(text: string, fnOpt: string | undefined, name: string): { address: number; fn: 3 | 4; modicon?: number } | string {
+	if (!/^\d{1,6}$/.test(text)) return `${name} must be a non-negative integer, got "${text}"`;
+	const n = Number(text);
+	const fn: 3 | 4 = fnOpt === undefined ? 3 : (Number(fnOpt) as 3 | 4);
+	if (n <= 65535) return { address: n, fn };
+	let m;
+	try {
+		m = fromModicon(n);
+	} catch {
+		return `${name} must be a 0-based address (0..65535) or a Modicon 3xxxxx/4xxxxx register, got "${text}"`;
+	}
+	if (fnOpt !== undefined && Number(fnOpt) !== m.fn) return `--fn ${fnOpt} contradicts Modicon address ${text} (function ${m.fn})`;
+	return { address: m.address, fn: m.fn, modicon: n };
+}
+
+/** Type and size of one side of a `.rev` card, for `modbus probe-size`. */
+function probeCardSide(revFile: string, slot: number, side: "input" | "output", io: CliIo, command: string): { type: string; size: number } | CliResult {
+	const text = io.readText(revFile);
+	if (text === undefined) return json(EXIT.READ, { ok: false, command, error: `Cannot read ${revFile}` });
+	let cards: FieldbusCard[];
+	try {
+		cards = readFieldbusCards(parseRev(text));
+	} catch (e) {
+		return json(EXIT.READ, { ok: false, command, error: `Cannot read ${revFile}: ${e instanceof Error ? e.message : String(e)}` });
+	}
+	const card = cards.find((c) => c.slot === slot);
+	if (!card) return json(EXIT.READ, { ok: false, command, error: `${revFile} has no fieldbus card in slot ${slot} (slots with a card: ${cards.map((c) => c.slot).join(", ") || "none"})` });
+	const sec = fieldbusCardConfig(card).sizes[side];
+	if (!sec || sec.size === undefined) return json(EXIT.READ, { ok: false, command, error: `Slot ${slot} of ${revFile} has no FB.${side.toUpperCase()}.TYPE/SIZE (key set ${card.keySet})` });
+	return { type: sec.type, size: sec.size };
+}
+
+/**
+ * `modbus probe-size`: READ-ONLY (FC03/FC04, at most 4 reads of 1 register) probe of what `FB.INPUT.SIZE`/`FB.OUTPUT.SIZE` counts.
+ * `--base` (the image start) is always required: it is not derivable from the `.rev` (Revolution has no register base).
+ */
+async function runProbeSize(args: string[], io: CliIo, deps: CliDeps): Promise<CliResult> {
+	const command = "modbus probe-size";
+	const s = split(args, ["--host", "--port", "--unit", "--fn", "--base", "--type", "--size", "--timeout-ms", "--rev", "--slot", "--side"]);
+	if (typeof s === "string") return usageFailure(command, undefined, s);
+	if (s.positional.length > 0) return usageFailure(command, undefined, `Unexpected argument "${s.positional[0]}"`);
+	const host = s.opts.get("--host");
+	if (!host) return usageFailure(command, undefined, "Missing --host <ip>");
+	const port = intOpt(s.opts, "--port", 1, 65535);
+	const unit = intOpt(s.opts, "--unit", 0, 255);
+	const timeout = intOpt(s.opts, "--timeout-ms", 1, 600000);
+	const slot = intOpt(s.opts, "--slot", 1, 6);
+	const sizeOpt = intOpt(s.opts, "--size", 1, 65535);
+	const side = enumOpt(s.opts, "--side", ["input", "output"] as const);
+	const typeOpt = enumOpt(s.opts, "--type", PROBE_TYPES);
+	const fnOpt = s.opts.get("--fn");
+	if (fnOpt !== undefined && fnOpt !== "3" && fnOpt !== "4") return usageFailure(command, undefined, `--fn must be 3 or 4 (read only), got "${fnOpt}"`);
+	const bad = firstBad(port, unit, timeout, slot, sizeOpt, side, typeOpt);
+	if (bad) return usageFailure(command, undefined, bad);
+	const val = <T,>(p: Parsed<T>): T | undefined => ("value" in p ? p.value : undefined);
+	const baseText = s.opts.get("--base");
+	if (baseText === undefined) return usageFailure(command, undefined, "Missing --base <address> (0-based or Modicon 3xxxxx/4xxxxx)");
+	const base = resolveBase(baseText, fnOpt, "--base");
+	if (typeof base === "string") return usageFailure(command, undefined, base);
+	const revFile = s.opts.get("--rev");
+	if (revFile === undefined && (s.opts.has("--slot") || s.opts.has("--side"))) return usageFailure(command, undefined, "--slot and --side need --rev <file.rev>");
+	if (revFile !== undefined && (val(slot) === undefined || val(side) === undefined)) return usageFailure(command, undefined, "--rev needs --slot <n> and --side input|output");
+	let type: string | undefined = val(typeOpt);
+	let size = val(sizeOpt);
+	let cardSource: { rev: string; slot: number; side: string } | undefined;
+	if (revFile !== undefined && (type === undefined || size === undefined)) {
+		const c = probeCardSide(revFile, val(slot) as number, val(side) as "input" | "output", io, command);
+		if ("code" in c) return c;
+		type ??= c.type;
+		size ??= c.size;
+	}
+	if (revFile !== undefined) cardSource = { rev: revFile, slot: val(slot) as number, side: val(side) as string };
+	if (type === undefined) return usageFailure(command, undefined, `Missing --type <${PROBE_TYPES.slice(0, 5).join("|")}> (or --rev/--slot/--side)`);
+	if (size === undefined) return usageFailure(command, undefined, "Missing --size <n> (or --rev/--slot/--side)");
+	if (registersPerElement(type) === undefined) {
+		return usageFailure(command, undefined, PROBE_TYPES.includes(type as ProbeType) ? `--type ${type} is not supported by the probe: an element is less than one 16-bit register` : `Card type ${type} is not one of ${PROBE_TYPES.join(", ")}`);
+	}
+	let plan;
+	try {
+		plan = planProbe({ base: base.address, fn: base.fn, type: type as ProbeType, size });
+	} catch (e) {
+		if (e instanceof ProbeError) return usageFailure(command, undefined, e.message);
+		throw e;
+	}
+	const conn = { host, port: val(port) ?? 502, unit: val(unit) ?? 1, timeoutMs: val(timeout) ?? 2000 };
+	const result = await runProbe(plan, deps.modbusRead ?? readRegisters, { host, port: conn.port, unitId: conn.unit, timeoutMs: conn.timeoutMs });
+	if (result.allConnectionFailed) {
+		return json(EXIT.READ, { ok: false, command, error: result.reads[0].message ?? "Connection failed", kind: "connection", reads: result.reads });
+	}
+	return json(EXIT.OK, {
+		ok: true, command, host, port: conn.port, unit: conn.unit, fn: base.fn, base: base.address,
+		baseModicon: base.modicon ?? toModicon(base.fn === 3 ? "holding" : "input", base.address),
+		type, size, regsPerElement: plan.regsPerElement, ...(cardSource ? { cardSource } : {}), ...result,
+		note: "Evidence only (device): never persisted as a confirmed fact. consistent = the last register answers and the first past it returns exception 02; contradicted = the last returns 02 or the first past answers.",
+	});
+}
 
 export async function runModbusCommand(argv: string[], io: CliIo, deps: CliDeps = {}): Promise<CliResult> {
 	const sub = argv[1];
@@ -357,8 +471,9 @@ export async function runModbusCommand(argv: string[], io: CliIo, deps: CliDeps 
 		return usageFailure("modbus write", undefined, "Writes are not supported: rev-cli modbus is read-only (only function codes 3 and 4 are used)");
 	}
 	const command = `modbus ${sub ?? ""}`.trim();
+	if (sub === "probe-size") return runProbeSize(argv.slice(2), io, deps);
 	if (sub !== "read") {
-		return usageFailure(command, undefined, sub ? `Unknown modbus subcommand "${sub}" (expected read)` : "Missing modbus subcommand (read)");
+		return usageFailure(command, undefined, sub ? `Unknown modbus subcommand "${sub}" (expected read, probe-size)` : "Missing modbus subcommand (read, probe-size)");
 	}
 	const s = split(argv.slice(2), ["--host", "--port", "--unit", "--fn", "--address", "--count", "--timeout-ms", "--type", "--swap", "--map", "--rev", "--slot"]);
 	if (typeof s === "string") return usageFailure(command, undefined, s);

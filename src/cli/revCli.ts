@@ -73,6 +73,12 @@ export const USAGE = `Usage: rev-cli <command> <file.rev> [options]
               --address is a 0-based protocol address or a Modicon 3xxxxx/4xxxxx register (sets --fn).
   modbus read --host <ip> --map <project-dir|main.src> [--rev <rev> [--slot n]] [...]   Read the range of the inferred toMaster entries and decode each by name
               (--rev takes the card config, incl. the swap used to decode, from that .rev; --swap wins)
+  modbus probe-size --host <ip> [--port 502] [--unit 1] [--fn 3|4] --base <n> --type INT16|UINT16|INT32|UINT32|UINT64 --size <n> [--timeout-ms 2000]
+  modbus probe-size --host <ip> --rev <rev> --slot <n> --side input|output --base <n> [...]   READ-ONLY probe (FC03/FC04, at most 4 reads of 1 register) of the
+              unit of FB.INPUT/OUTPUT.SIZE: reads the last register and the first one past each interpretation (size registers vs size elements) and reports
+              consistent / contradicted / inconclusive (exception 02 past the end = end found). --base = image start, 0-based or Modicon (4xxxxx -> FC03,
+              3xxxxx -> FC04); always required (not stored in the .rev). Evidence "device", never persisted. Exit 0 when it ran (even inconclusive), 1 when
+              every read failed to connect, 2 usage. --type/--size given with --rev override the card.
 Database types: 1 Byte, 2 Short Integer, 3 Long Integer, 4 Single Precision Real, 5 Double Precision Real,
 6 Fixed Length String, 7 Variable Length String, 8 DateTime (fields of an unknown type code stay read-only).
 Write commands are DRY-RUN by default and print JSON { ok, command, file, dryRun, fileHash, newHash?, backup?,
@@ -82,7 +88,7 @@ written by widget/db commands; the constant lines that change are listed in "war
 Exit codes: 0 ok, 1 file not readable, 2 usage, 3 validation/refused, 4 stale file, 5 write/backup/readback failure.
 Each widget lists "props": its named properties from the widget catalog (type name in "typeName").
 An explicit --firmware-images directory must contain a usable image cache.
-screens, widgets, render, diagnose, fieldbus map, fieldbus card and modbus read are read-only. fieldbus set and fieldbus add-card are write commands (same flags and exit codes; main.rev ConfigHash recomputed). modbus is READ ONLY: there is no modbus write (it fails with usage error 2); only function codes 3 and 4 are sent.
+screens, widgets, render, diagnose, fieldbus map, fieldbus card, modbus read and modbus probe-size are read-only. fieldbus set and fieldbus add-card are write commands (same flags and exit codes; main.rev ConfigHash recomputed). modbus is READ ONLY: there is no modbus write (it fails with usage error 2); only function codes 3 and 4 are sent.
 modbus errors (unreachable, timeout, Modbus exception) exit 1 as JSON { ok:false, command, error, kind }.
  regen-iri never writes the .rev, and writes the .iri only with --write.
 diagnose prints { ok, command, project, rev, diagnostics: [{ source, severity, file, line?, message, code? }], counts } and exits 0 even when it finds problems.
