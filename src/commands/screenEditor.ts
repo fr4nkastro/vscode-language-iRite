@@ -476,7 +476,7 @@ export function registerScreenEditor(context: vscode.ExtensionContext): void {
 		vscode.commands.registerCommand("irite.editScreens", async (arg?: unknown) => {
 			const rev = await locateRev(arg);
 			if (!rev) {
-				void vscode.window.showErrorMessage("iRite: no .rev file found. Open a project containing main.rev.");
+				void vscode.window.showErrorMessage("iRite: no .rev file found. Open a project folder with a .rev file.");
 				return;
 			}
 			await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(rev), VIEW_TYPE);
