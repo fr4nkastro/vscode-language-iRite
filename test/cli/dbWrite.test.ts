@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { externalDir } from "../externalGolden";
 import { runCli, USAGE } from "../../src/cli/revCli";
 import { nodeIo } from "../../src/cli/nodeIo";
 import { parseRev } from "../../src/rev";
@@ -214,9 +215,9 @@ describe("db: existing commands and usage text", () => {
 });
 
 describe("DOLE golden db round trip (copy in a temp dir)", () => {
-	const DIR = process.env.IRI_GOLDEN_DIR ?? "C:\\Users\\Allan Castro\\Documents\\localdev\\IPESAH\\DOLE";
-	const src = join(DIR, "main.rev");
-	it.skipIf(!existsSync(src))("db add-field changes only DB lines and the ConfigHash", () => {
+	const DIR = externalDir("IRI_GOLDEN_DIR");
+	const src = DIR ? join(DIR, "main.rev") : "";
+	it.skipIf(!src || !existsSync(src))("db add-field changes only DB lines and the ConfigHash", () => {
 		const t = temp(src);
 		const before = t.bytes();
 		const model = parseRev(before.toString("utf8")).databases.find((d) => d.fields.length < 99 && !d.fields.some((f) => f.typeCode === 0 || f.typeCode > 8));

@@ -24,6 +24,7 @@
 - `engines.vscode: ^1.95.0`, `@types/vscode ~1.95` (1.95 is the first version with the stable Language Model tools API), TypeScript 5 (`strict`, `noEmit`), esbuild bundles `src/extension.ts` → `dist/extension.js` (CJS, node18, `vscode` external). No runtime dependencies.
 - Commands: `npm run typecheck` (tsc), `npm test` (vitest, tests in `test/**/*.test.ts`), `npm run compile` / `npm run watch` (esbuild), `npm run package` (vsce → `.vsix`; runs `vscode:prepublish` = typecheck + production bundle).
 - `dist/` is a build artifact (git-ignored). F5 launch runs `npm: compile` first.
+- `npm test` depends only on this repo. Golden tests against real projects outside it are opt-in through `test/externalGolden.ts` (`externalDir`, no default path) and skip when their variable is unset: `IRI_GOLDEN_DIR` (DOLE `main.rev`/`main.iri`), `REV_GOLDEN_DIR`, `FIELDBUS_GOLDEN_DIR`, `FIELDBUS_REV_DIR`, `FIELDBUS_ADD_DIR`. `test/externalGolden.test.ts` fails if a test reintroduces a default external path.
 - npm may block esbuild's postinstall script; the build still works through its platform package.
 - Check package contents with `npx vsce ls --no-dependencies` after touching `.vscodeignore`.
 
