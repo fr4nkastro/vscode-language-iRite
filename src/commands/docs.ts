@@ -8,6 +8,8 @@ import { loadImageCache } from "../firmware/imageCache";
 import { builtinResolver, fileUri } from "../firmware/imageResolver";
 import { loadIriteProject } from "../irite";
 import { parseRev } from "../rev";
+import { docsResultMessage } from "../revselect/messages";
+import { revSelection } from "./revSelection";
 import type { SfcOptions } from "../sfc/sfcModel";
 
 function readText(p: string): string | undefined {
@@ -71,11 +73,8 @@ async function readExisting(uri: vscode.Uri): Promise<string | undefined> {
 async function run(context: vscode.ExtensionContext, mainSrc: string): Promise<void> {
 	const dir = path.dirname(mainSrc);
 	const project = loadIriteProject(mainSrc, readText);
-	const revFile = fs
-		.readdirSync(dir)
-		.filter((n) => /\.rev$/i.test(n))
-		.sort((a, b) => (a.toLowerCase() === "main.rev" ? -1 : b.toLowerCase() === "main.rev" ? 1 : a.localeCompare(b)))[0];
-	const revText = revFile ? readText(path.join(dir, revFile)) : undefined;
+	const revPath = (await revSelection.resolve(dir, { interactive: true })).path;
+	const revText = revPath ? readText(revPath) : undefined;
 	const version = String((context.extension.packageJSON as { version?: string }).version ?? "unknown");
 	const out = generateDocs({
 		project,
@@ -100,10 +99,7 @@ async function run(context: vscode.ExtensionContext, mainSrc: string): Promise<v
 		written++;
 	}
 	const index = vscode.Uri.file(path.join(dir, "docs", "generated", "index.md"));
-	let msg = `iRite: generated ${written} documentation file(s) in docs/generated/.`;
-	if (skipped.length > 0) {
-		msg += ` Skipped ${skipped.length} hand-written file(s) without the generated marker: ${skipped.join(", ")}.`;
-	}
+	const msg = docsResultMessage(written, skipped, revText !== undefined ? revPath : undefined);
 	const open = "Open index.md";
 	const choice = skipped.includes("docs/generated/index.md") ? undefined : await vscode.window.showInformationMessage(msg, open);
 	if (skipped.includes("docs/generated/index.md")) {

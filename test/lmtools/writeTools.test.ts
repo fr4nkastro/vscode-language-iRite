@@ -3,6 +3,8 @@ import { expect, it, vi } from "vitest";
 import { nodeIo } from "../../src/cli/nodeIo";
 import { runCli } from "../../src/cli/revCli";
 import { runTool } from "../../src/lmtools/tools";
+/** The tool result minus the `revUsed` note (S6), to compare with the bare CLI JSON. */
+const sansRev = (b: Record<string, any>): Record<string, any> => { const { revUsed: _r, ...rest } = b; return rest; };
 
 const root = resolve("test/fixtures/rev");
 const rev = resolve(root, "db.rev");
@@ -25,7 +27,7 @@ it.each(cases)("maps %s to the Phase 1 dry run", async (name, input, argv) => {
 	const cli = runCli([...argv], io);
 	const result = await runTool(`irite_${name}`, { rev, ...input }, ctx);
 	expect(result.ok).toBe(cli.code === 0);
-	expect(JSON.parse(result.text)).toEqual(JSON.parse(cli.stdout));
+	expect(sansRev(JSON.parse(result.text))).toEqual(JSON.parse(cli.stdout));
 });
 
 it("never accepts write-control flags as model-supplied fields", async () => {

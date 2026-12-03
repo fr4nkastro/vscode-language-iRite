@@ -361,6 +361,133 @@ The v308 designer validates table and field names with an ASCII letter or unders
 
 `[IL]` `rev1280.v308.dll: Database.Table.CalculateSize` sums stored field sizes and multiplies by MaxRecords; `Database.DatabaseSchemaControl.LoadData` colors rows when cumulative size exceeds 460,000,000 bytes. `[REA]` `rev1280.v308.dll: Database.Database.MAX_DATABASE_MEMORY_BYTES` contains that value. This is a designer warning threshold, not a proven save rejection or indicator hard limit. Firmware/indicator enforcement, storage overhead, any per-table memory cap, the second schema token's meaning and permitted values, the distinction between string types, and device minimums remain **UNCONFIRMED**. Validate in Revolution and on a test indicator before production.
 
+## Fieldbus
+
+Facts for the fieldbus option card(s) of the 1280 (feature `odd/tasks/fieldbus-suite.md`, S6). Sources: `[IL]` `rev1280.v310.dll` (and `v309`, `v308`): `Fieldbus.Fieldbus`, `Fieldbus.FieldbusCollection`, `Fieldbus.FieldbusControl`, `Hardware.HardwareCollection`, `Hardware.HardwareControl`, `Base.IndicatorChildBase`, `Base.SerialCommandBase/Int/String/List`, `Indicator`; `[MODEL]` `1280std.v301..v310.xml` (`Fieldbus` dataset, facts only); `[SAMPLES]` three real `.rev` files with a fieldbus card (two `v308`, one `v310`) from a read-only IPESAH project plus the aura `.rev` files (none has a card). The REA CLI could not be run in this environment (no built `dist/`, no installed dependencies), so there is no `[REA]` citation here; member lists were read with a managed-code decompiler instead. Nothing was executed and nothing in the Revolution install was modified. Not analysed: the CHM help, the card firmware, and the 1280 firmware.
+
+### Which model carries what
+
+| Revolution child assembly | Model | Fieldbus keys per card | Notes |
+|---|---|---|---|
+| `v301`–`v305` | `1280std.v301..v305.xml` | 4: `FB.BYTESWAP`, `FB.SIZE`, `FB.DVCNET`, `FB.PRFBUS` | no data format |
+| `v306`–`v308` | `1280std.v306..v308.xml` | 5: adds `FB.DATAFORMAT` (`STANDARD`/`EXTENDED`) | `v308` is the model used by the DOLE-era files |
+| `v309`, `v310` | `1280std.v309.xml`, `1280std.v310.xml` | 42 (below) | the two `Fieldbus` datasets and the `Fieldbus` classes are identical (diff after masking the version in names: no difference) |
+
+`[MODEL]` for the key sets. `[IL]` `rev1280.v310: Indicator` loads `1280std.v310.xml`. The file header carries `IndicatorVersion` `2.06-2.07` for the two `v308` samples and `2.09+` for the `v310` sample (`[SAMPLES]`). The editor must pick the key set from `ChildAssembly` (or from the keys present), not assume one set.
+
+### Slots, card types, key suffix
+
+- Six option-card slots. `[IL]` `Hardware.HardwareCollection.MAX_HARDWARE_SLOTS` = 6, `OptionCards` keys `#0..#5`.
+- The slot list is one `Config` line `HARDWARE=a,b,c,d,e,f` (six decimal numbers, no trailing comma), written after the general keys (`SK.OP#n` softkeys in the samples) and immediately before the `DIO.*` block; slot `n` (1..6) is the n-th value. `[IL]` `HardwareCollection.GetConfigData`; `[SAMPLES]` `HARDWARE=3,5,8,0,0,0` (slot 3 = fieldbus) in all three fieldbus samples, `HARDWARE=0,3,0,0,0,0` / `4,0,0,0,0,0` / `0,0,0,0,0,0` in the aura files.
+- Card codes (decimal as saved): 0 not installed, 1 communications, 2 dual A/D, 3 single A/D, 4 single analog out, 5 digital I/O, 8 **fieldbus**, 15 dual analog input, 17 dual analog out, 554 single analog input, 555 relay card, 556 24 V digital I/O. `[IL]` `HardwareCollection.GetHardwareNumber`. On load the card codes 8, 9, 10, 11, 12, 16 and 18 all become "Fieldbus", so a file that carries 9/10/11/12/16/18 is rewritten as 8 by Revolution. `[IL]` `GetHardwareByNumber`. On load a value equal to a card's hardware hex id (fieldbus `AA`; the other hex ids are in `HardwareCollection.GetHardwareHex`) is also accepted. `[IL]` `LoadCards`. Which physical network each of the extra codes denotes is **UNCONFIRMED** (not recorded in the model).
+- There is no limit of one fieldbus card: every slot whose code maps to Fieldbus gets its own key set, any number of slots. `[IL]` `FieldbusCollection.LoadChildren`, `HardwareControl.HardwareSelection` (no restriction).
+- The key suffix is `#<slot>` (1..6), i.e. `FB.SIZE#3` is slot 3. `[IL]` `FieldbusCollection.LoadChildren` (`#{i+1}`), `SerialCommandBase.EdpCommand` (command + suffix); `[SAMPLES]`.
+- The network technology is not chosen in the `.rev`: Revolution has no setting for it. It is reported by the card (`FB.NETWORKTYPE`, read-only, filled when the configuration is read from the indicator) and decides which "Details" panel is shown. The three samples report `ETHERNETIP` (module `M30`, product name text of the card). A Modbus TCP card would report `MODBUSTCP`; no sample has it (**UNCONFIRMED** for the exact module/product strings).
+
+### Serialization (`Config` text)
+
+- `FieldbusCollection` writes, for each fieldbus slot in ascending slot order, every key of the model in model order, one `KEY#slot=value` line each, CRLF. Block position: after the comm-port block (`EDP.*#n`, `IQUBE.UPDATE#n`) and before `STRM.*`. `[IL]` `FieldbusCollection.GetConfigData`, `IndicatorChildBase.GetConfigData` (dictionary in model order), `Indicator.CreateChildren`; `[SAMPLES]` (the 42 `FB.*#3` lines of the `v310` sample are in exactly the model's order, followed by `STRM.STREAM#1`).
+- The `v310` sample has 42 lines for slot 3; the `v308` samples have 5 (`FB.BYTESWAP#3`, `FB.DATAFORMAT#3`, `FB.SIZE#3`, `FB.DVCNET#3`, `FB.PRFBUS#3`, in that order, which is the v308 model order).
+- Read-only keys (`FB.PRODUCTNAME`, `FB.NETWORKTYPE`, `FB.MODULETYPE`, `FB.OUTPUT.WEIGHT.TYPE`, `FB.DEVICENET.*` details, `FB.ETHERCAT.*`, `FB.ETHERNETIP.*`, `FB.MODBUS.*`, `FB.PROFIBUS.*` details, `FB.PROFINET.DEVICEID/VENDORID`, `FB.DEVICENET.NODEADDRESS.AUTODETECT`) are written to the file too, with whatever Revolution last read from the card (or the default when never read). `[IL]` same path (no read-only filter on save); `[SAMPLES]`. They are never sent to the card (see "Sending").
+- Values are saved as machine values: lists as the machine token (`NONE`, `BYTE`, `IRITE`, `OFF`, ...), integers in invariant decimal, strings raw. `[IL]` `SerialCommandList.GetConfigData` (replaces the internal `~` with `,`), `SerialCommandInt/String.GetConfigData`. A string value can be a single space (`FB.PROFIBUS.SERIALNUMBER#3= `): keep strings byte-exact, never trim. `[SAMPLES]`.
+- **Unconfigured**: when no slot holds a fieldbus card there is no `FB.*` line at all, whatever the model. `[IL]` `FieldbusCollection.LoadChildren` only creates a card object for fieldbus slots. `[SAMPLES]` the aura `.rev` files (`HARDWARE` without code 8) have none. Consequently a project that talks fieldbus (for example aura) may have no card configuration in its `.rev` at all; the card was then configured on the device or the card side (**UNCONFIRMED** where).
+- **Card added, never configured**: Revolution creates the card object from model defaults, so the first save writes the whole default block (table below) for that slot. Missing keys of an existing card load as the default. `[IL]` `SerialCommandInt.Load` (default when the key is absent or not an integer), `SerialCommandList.Load` and `SerialCommandString.Load` (value left at the default when the key is absent). Card removed from `HARDWARE`: its `FB.*#n` lines are dropped on the next save. `[IL]` `FieldbusCollection.LoadChildren` (`Remove`).
+- On load the list and string values are not validated against the enum or length; only the editor setters validate. `[IL]` `SerialCommandList.Load`, `SerialCommandString.Load`; the integer loader falls back to the default on a non-integer.
+- Load order matters inside Revolution: the hardware line is parsed before the fieldbus keys. `[IL]` `Indicator.LoadChildren`.
+
+### Keys of the v309/v310 model (42 per card)
+
+Column *Editable* = shown as an input in the designer and sent to the card; *RO* = read-only in the designer. `[MODEL]` for key, default, range, enum; `[IL]` `Fieldbus.Fieldbus`, `FieldbusControl.LoadData` for editable vs read-only. Enum cells list `machine token` (human text).
+
+| # | Key (`#slot`) | Kind | Default | Range / enum | Editable |
+|---|---|---|---|---|---|
+| 1 | `FB.DATAFORMAT` | list | `STANDARD` | `STANDARD` (Standard), `AOP` (Extended / AOP), `IRITE` (iRite) | yes |
+| 2 | `FB.BYTESWAP` | list | `NONE` | `NONE` (None), `WORD` (Word), `BYTE` (Byte), `BOTH` (Both) | yes |
+| 3 | `FB.NETWORK.DHCP` | list | `OFF` | `OFF`, `ON` | yes |
+| 4 | `FB.NETWORK.IPADDRESS` | string | `0.0.0.0` | length 0–15; designer accepts only dotted quad | yes (disabled while DHCP is ON) |
+| 5 | `FB.NETWORK.SUBNETMASK` | string | `255.255.255.0` | same | yes (disabled with DHCP ON) |
+| 6 | `FB.NETWORK.GATEWAY` | string | `0.0.0.0` | same | yes (disabled with DHCP ON) |
+| 7 | `FB.INPUT.NAME` | string | `Input Data` | length 1–32 | yes (iRite only) |
+| 8 | `FB.INPUT.TYPE` | list | `UINT32` | `BOOL, INT8, INT16, INT32, UINT8, UINT16, UINT32, CHAR, UINT64` | yes (iRite only) |
+| 9 | `FB.INPUT.SIZE` | int | `4` | 1–1024 in the model; the designer applies the type rules below | yes (iRite only) |
+| 10 | `FB.OUTPUT.NAME` | string | `Output Data` | length 1–32 | yes (iRite only) |
+| 11 | `FB.OUTPUT.TYPE` | list | `UINT32` | same nine tokens | yes (iRite only) |
+| 12 | `FB.OUTPUT.SIZE` | int | `4` | 1–1024 model; type rules below | yes (iRite only) |
+| 13 | `FB.DEVICENET.NODEADDRESS` | int | `63` | 1–64 | yes |
+| 14 | `FB.PROFIBUS.NODEADDRESS` | int | `126` | 1–126 | yes |
+| 15 | `FB.PROFINET.S2REDUNDANCY` | list | `OFF` | `OFF`, `ON` | yes |
+| 16 | `FB.PRODUCTNAME` | string | empty | length 0–32 | RO |
+| 17 | `FB.NETWORKTYPE` | list | `NONE` | `NONE` (None), `PROFIBUS` (PROFIBUS), `DEVICENET` (DeviceNET), `MODBUSTCP` (Modbus TCP), `PROFINET` (PROFINET), `ETHERNETIP` (EtherNet/IP), `ETHERCAT` (EtherCAT), `POWERLINK` (Powerlink) | RO |
+| 18 | `FB.MODULETYPE` | list | `NONE` | `NONE`, `M30`, `M40`, `NETX90` | RO |
+| 19 | `FB.OUTPUT.WEIGHT.TYPE` | list | `INT32` | `INT32`, `FLOAT` | RO |
+| 20 | `FB.DEVICENET.NODEADDRESS.AUTODETECT` | list | `OFF` | `OFF`, `ON` | RO |
+| 21–24 | `FB.DEVICENET.DEVICETYPE`, `.PRODUCTCODE`, `.VENDORID` (int 0–65535), `.SERIALNUMBER` (int 0–2147483647) | int | `0` | | RO |
+| 25–27 | `FB.ETHERCAT.PRODUCTCODE`, `.REVISION`, `.VENDORID` | int | `0` | 0–2147483647 | RO |
+| 28–31 | `FB.ETHERNETIP.DEVICETYPE`, `.PRODUCTCODE`, `.VENDORID` (0–65535), `.SERIALNUMBER` (0–2147483647) | int | `0` | | RO |
+| 32–34 | `FB.MODBUS.PRODUCTCODE`, `.VENDORNAME`, `.VENDORURL` | string | empty | length 0–32 | RO |
+| 35 | `FB.PROFIBUS.BUFFERMODE` | int | `0` | 0–1 | RO |
+| 36–37 | `FB.PROFIBUS.IDENTNUMBER`, `.MANUFACTURERID` | int | `0` | 0–65535 | RO |
+| 38–39 | `FB.PROFIBUS.ORDERID`, `.SERIALNUMBER` | string | empty | length 0–25 | RO |
+| 40 | `FB.PROFIBUS.SSAENABLED` | list | `OFF` | `OFF`, `ON` | RO |
+| 41–42 | `FB.PROFINET.DEVICEID`, `.VENDORID` | int | `0` | 0–65535 | RO |
+
+The order in the table is the model order and the file order (keys 21–24 are `DEVICETYPE`, `PRODUCTCODE`, `SERIALNUMBER`, `VENDORID` in that order in the model and in the sample; 28–31 likewise `DEVICETYPE`, `PRODUCTCODE`, `SERIALNUMBER`, `VENDORID`; 36–37 `IDENTNUMBER`, `MANUFACTURERID`; 25–27 `PRODUCTCODE`, `REVISION`, `VENDORID`; 32–34 `PRODUCTCODE`, `VENDORNAME`, `VENDORURL`). The reader should key by name and keep the order from the file.
+
+v306–v308 keys: `FB.BYTESWAP` (same enum, default `NONE`), `FB.DATAFORMAT` (`STANDARD` Standard, `EXTENDED` Extended; default `STANDARD`; absent before v306), `FB.SIZE` (int 0–128, default `0`, "iRite fieldbus data size in bytes, 0 = disabled", the designer rounds a positive value up to a multiple of 4 and clamps at 128), `FB.DVCNET` (int 1–64, default `63`), `FB.PRFBUS` (int 1–126, default `126`). `[MODEL]`, `[IL]` `rev1280.v308: FieldbusControl.sizeText_*`, `[SAMPLES]` (`FB.SIZE#3=0`, `FB.DVCNET#3=63`, `FB.PRFBUS#3=126`). Whether v308 `EXTENDED` equals v310 `AOP` is **UNCONFIRMED**. The `v310` model has no `FB.SIZE`; the iRite data size is `FB.INPUT.SIZE`/`FB.OUTPUT.SIZE`.
+
+### Designer rules (v310 editor)
+
+`[IL]` `rev1280.v310: FieldbusControl`, `Fieldbus.SendToIndicatorImpl`.
+
+- Tabs: "General" (editable) and "Details" (read-only; the card's identity, shown only after reading the configuration from the indicator). The editable group "iRite data format settings" (input and output name/type/size) is visible only when the data format is `IRITE`. The IP block is disabled while DHCP is ON. The per-network detail panel shown is chosen by `FB.NETWORKTYPE`.
+- Size rules per data type (editable size, applied for the input and for the output independently):
+
+| Type | Multiple of | Max size | Bytes per element (**inferred**) |
+|---|---|---|---|
+| `BOOL` | 32 | 1024 | bits (1024 bits = 128 bytes) |
+| `INT8`, `UINT8`, `CHAR` | 4 | 128 | 1 |
+| `INT16`, `UINT16` | 2 | 64 | 2 |
+| `INT32`, `UINT32` | 1 | 32 | 4 |
+| `UINT64` | 1 | 16 | 8 |
+
+  A typed size is rounded **up** to the next multiple and then clamped to the maximum; the minimum is the multiple (a value below 1, or unparseable, becomes the multiple). Every row works out to at most 128 bytes, which is why the old v308 limit was 128 bytes (multiple of 4). That the size is an element count (not bytes) is inferred from the maxima and the sample (`INT32` size 12 inside 1..32); the unit label of the designer is not checked against the card firmware, so the register count of an entry (size × element bytes ÷ 2) is **UNCONFIRMED**. `[IL]` `GetTypeMaxSize`, `GetTypeMultiple`, `AdjustValueToMultipleAndMax`.
+- Changing a type re-applies the rules to the size. Names: 1–32 characters. IP, subnet and gateway: four decimal fields 0–255 (regex of the designer; up to 3 digits per field, so `001` passes). Integers (node addresses): invalid or out of the model range keeps the previous value and shows an error. `[IL]` `HandleIpAddressTextChanged`, `HandleIntegerTextChanged`.
+- Firmware notes shown by the designer (facts about requirements, not verified here): the network-settings group needs fieldbus card firmware 2.04+; the iRite data format settings need 1280 firmware 2.08+ and card firmware 2.04+.
+
+### Sending to the indicator (not a `.rev` matter, recorded for completeness)
+
+`[IL]` `Fieldbus.SendToIndicatorImpl`: sends `FB.DATAFORMAT`, `FB.BYTESWAP`, `FB.NETWORK.DHCP/IPADDRESS/SUBNETMASK/GATEWAY`, `FB.DEVICENET.NODEADDRESS`, `FB.PROFIBUS.NODEADDRESS`, `FB.PROFINET.S2REDUNDANCY`. Only when the data format is `IRITE` it additionally **forces both types to `UINT32`** (writing it to the in-memory value, so the next save stores `UINT32`) and sends the names, types and sizes. Therefore with `IRITE` the effective element is a 32-bit word regardless of what a file says (the `v310` sample stores `INT32` for both with `IRITE`, size 12, because it was last saved before such a send or after reading from the device: **UNCONFIRMED** which). Read-only keys are never sent.
+
+### Data swap and the iRite image
+
+- Data Swap values `NONE`, `WORD`, `BYTE`, `BOTH` (human: None, Word, Byte, Both), default `NONE`, exist in every model version. Revolution does not interpret the swap; it only stores and sends it. The exact byte/word permutation is the card firmware's behaviour and is **UNCONFIRMED** from Revolution alone (the aura documentation observes `BYTE` with 32-bit values).
+- Revolution contains no model of the iRite `BusImage` array, no Modbus register numbers or base (no `400257`, no register offsets) and no direction naming beyond the labels "Input"/"Output". Which of the two is master→indicator and which is indicator→master, how element indices map to registers, and the register base are **UNCONFIRMED** from Revolution; they must come from the card/firmware documentation or from the fixture (`odd/tasks/fieldbus-suite.md` L3: register = 400257 + 2·(slot−1); that is a fixture observation, not a Revolution fact).
+- `FB.OUTPUT.WEIGHT.TYPE` (`INT32` or `FLOAT`, read-only) is the numeric type of the ADI1 weight output; it is not part of the iRite image.
+
+### `main.iri`
+
+Revolution emits nothing for fieldbus: `Indicator.GenerateIncludeFile` only asks children that implement the iRite import interface; neither `Fieldbus` nor `FieldbusCollection` does. `[IL]` `Indicator.GenerateIncludeFile`, `Fieldbus.Fieldbus` / `FieldbusCollection` declarations. Slots, constants like `g_ciFieldbusSlot*` and `BusImage` are project code, never generated. The extension's `main.iri` generator must therefore not emit anything for fieldbus.
+
+### Consequences for the extension (S1)
+
+- Scope for a first editor: slots whose `HARDWARE` code maps to Fieldbus and that already have `FB.*#n` lines. Editing a slot value is a plain `KEY#n=value` patch; adding or removing a slot means changing `HARDWARE` and the whole key block (and Revolution renormalises 9/10/11/12/16/18 to 8).
+- Editable keys (v310): rows 1–15 of the table; the editor should treat rows 16–42 as read-only and never invent values for them.
+- Validate exactly: enum tokens, int ranges, string lengths, IP regex, size rules per type (round up to multiple, clamp), names 1–32, no `,`/CR/LF in any value is a conservative extension (the `Config` line is `key=value` and Revolution does not escape).
+- Recompute `ConfigHash` on save (section 2). Unverified in Revolution and on the 1280 until checked manually.
+
+### Extension behavior
+
+Implemented in `src/rev/fieldbus.ts` and `src/rev/fieldbusSave.ts`; reachable from `iRite: Fieldbus Suite`, `rev-cli fieldbus card|set|add-card` and the `irite_fieldbusCard|Set|AddCard` tools. Adding a card lives in `src/rev/fieldbusAdd.ts`.
+
+- Only slots that already have `FB.*#<slot>` lines are read or edited. Only the editable rows (1-15 of the v310 table; the v308 keys) are patched, as `KEY#slot=value` values; read-only keys are kept verbatim. `fieldbus set` never edits `HARDWARE` and adds or removes no card or key line.
+- **Add card** (`planAddFieldbusCard`, panel button, `rev-cli fieldbus add-card`, `irite_fieldbusAddCard`): only for a slot whose `HARDWARE` value is 0; it becomes 8 and the whole default block of the file's key set (from `ChildAssembly`: v309+ 42 keys, otherwise the 5 v308 keys) is inserted in model order, in ascending slot order among existing `FB.*` blocks, otherwise after the last `EDP.*`/`IQUBE.UPDATE*` line and before the first `STRM.*` line (fallbacks: only `STRM.*` -> right before it; only comm ports -> right after the last; neither -> right after `HARDWARE`, UNCONFIRMED). A non-zero slot, a missing/malformed/duplicate `HARDWARE` line or leftover `FB.*#<slot>` lines are refused with an explanation. Every other byte is kept, `ConfigHash` recomputed, same save protocol as below. The inserted read-only keys carry the model defaults (what Revolution writes for a card never read from the device). Unverified in Revolution and on a 1280.
+- Values are validated against the tables above (enum tokens, ranges, IPv4, names 1..32, per-type size rule). A normalized value (size rounded up to a multiple, clamped) is returned with a warning, not silently.
+- Save: backup first, stale-file refusal, atomic write, `ConfigHash` recomputed, readback validation. Unverified in Revolution and on the 1280.
+- Swap tokens are `NONE|WORD|BYTE|BOTH` in the file; the extension, CLI and tools use `None|Word|Byte|Both` for the same modes.
+- The register map does not decide the `*.SIZE` unit: the unit is UNCONFIRMED (the map shows both readings, `N elements = M registers` and `N registers = K elements`, against the inferred span and uses neither for bounds). The register base (`400257 + 2*(slot-1)` in the aura fixture) is an observation, not a Revolution fact; it can be overridden (`--register-base`).
+- **Size-unit probe (procedure to settle the `FB.*.SIZE` unit; issue #28 S5).** `src/modbus/probe.ts`, `rev-cli modbus probe-size`, `irite_modbusProbeSize` and the Fieldbus Suite button. Read only: FC03/FC04, at most 4 reads of 1 register, no writes. Inputs: image base `B` (0-based or Modicon; required, it is not stored in the `.rev`), element type and size `S`. Two readings are planned: as registers (`S` registers) and as elements (`S` x registers per element). For each it reads the last register inside (`B+end-1`) and the first one past it (`B+end`). Classification: `consistent` = last inside answered and past returned exception 02 (Illegal Data Address); `contradicted` = past answered, or last inside returned exception 02; otherwise `inconclusive` (other exception, timeout, connection failure). When both readings cover the same registers (one register per element) the probe cannot tell them apart. The result carries evidence `device` and is never saved or treated as confirmed. Record it manually here with the firmware version and card; the size unit stays **UNCONFIRMED** until verified on a 1280. A device that answers past the configured image (padding or a larger block) gives `contradicted` or `inconclusive`, not proof.
+- The live Modbus client only reads (FC03/FC04).
+
 ## 8. Other facts
 
 - Maximum 1000 widgets per file (UI); ids up to 999 load. A screen number is 1..99. `[IL]`.

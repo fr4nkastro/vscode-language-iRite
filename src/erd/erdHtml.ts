@@ -7,6 +7,8 @@ import { ERD_DRAFT_STYLE } from './erdDraftStyle';
 import { ERD_DRAFT_SCRIPT } from './erdDraftScript';
 import { plural } from './erdPlural';
 import { fieldType } from '../dbschema/fieldTypes';
+import { renderRevPicker, REV_PICKER_SCRIPT } from '../fieldbusview/revPicker';
+import type { RevEntry } from '../revselect/revSelection';
 
 export interface ErdHtmlOptions {
 	cspSource: string;
@@ -15,6 +17,8 @@ export interface ErdHtmlOptions {
 	generation?: number;
 	disabledReason?: string;
 	recoveryMessage?: string;
+	/** Active-.rev dropdown (all `.rev` of the folder, the selected one, optional labels). */
+	revPicker?: { entries: RevEntry[]; selected?: string; labels?: Record<string, string> };
 	editor?: { schema: DbSchema; startEditing?: boolean; hint?: string; message?: string };
 }
 
@@ -176,7 +180,7 @@ svg{width:100%;height:78vh;cursor:grab;display:block}
 .link{cursor:pointer}.error{color:var(--vscode-errorForeground)}pre{white-space:pre-wrap}
 ${ERD_DRAFT_STYLE}
 </style></head><body>
-<header class="erd-topbar"><h1>${heading(opts.title)}</h1>
+<header class="erd-topbar"><h1>${heading(opts.title)}</h1>${opts.revPicker ? renderRevPicker(opts.revPicker.entries, opts.revPicker.selected, opts.revPicker.labels) : ''}
 <nav class="erd-seg" aria-label="Database views"><button id="diagram-mode" type="button" disabled>Diagram</button><button id="edit-mode" type="button" disabled>Edit schema</button></nav>
 ${view ? '' : `<span class="erd-unavailable">${esc(opts.disabledReason ?? 'No .rev available; schema editing is disabled.')}</span>`}
 <div id="edit-toolbar" class="erd-status" ${editing ? '' : 'hidden'}><span id="edit-count">${view?.count ? `${view.count} pending ${view.count === 1 ? 'change' : 'changes'}` : 'No unsaved changes'}</span><span id="edit-errors" class="erd-errors" ${view?.issues.some(i => i.severity === 'error') ? '' : 'hidden'}>${plural(view ? view.issues.filter(i => i.severity === 'error').length : 0, 'error')}</span><button id="edit-revert" class="erd-secondary" type="button" disabled>Discard</button><button id="edit-save" class="erd-primary" type="button" disabled>Save</button><span id="edit-notice" role="status"></span></div></header>
@@ -184,6 +188,7 @@ ${opts.recoveryMessage ? `<p class="error" role="alert">${esc(opts.recoveryMessa
 <div id="diagram-view" ${editing ? 'hidden' : ''}>${empty}<svg id="erd" xmlns="http://www.w3.org/2000/svg"><g id="vp"><g id="readonly-view">${readonly}</g></g></svg>${diags}</div>
 <fieldset id="edit-view" ${editing ? '' : 'hidden'} disabled>${view ? renderErdDraft(view) : ''}</fieldset>
 <div id="edit-feedback"></div>
-<script nonce="${esc(opts.nonce)}">${diagramScript}\nconst generation = ${Number.isSafeInteger(opts.generation) ? opts.generation : 0};\n${draftScript}</script>
+<script nonce="${esc(opts.nonce)}">${diagramScript}\nconst generation = ${Number.isSafeInteger(opts.generation) ? opts.generation : 0};\n${draftScript}
+${REV_PICKER_SCRIPT}</script>
 </body></html>`;
 }

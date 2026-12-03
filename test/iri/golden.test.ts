@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 import { generateMainIri } from "../../src/iri/generateIri";
 import { iriBytes } from "../../src/iri/regenerate";
 import { parseRev } from "../../src/rev";
+import { externalDir } from "../externalGolden";
 
-const DIR = process.env.IRI_GOLDEN_DIR ?? "C:\\Users\\Allan Castro\\Documents\\localdev\\IPESAH\\DOLE";
-const present = existsSync(join(DIR, "main.rev")) && existsSync(join(DIR, "main.iri"));
+const DIR = externalDir("IRI_GOLDEN_DIR") ?? "";
+const present = DIR !== "" && existsSync(join(DIR, "main.rev")) && existsSync(join(DIR, "main.iri"));
 
 describe("main.iri golden (S3)", () => {
 	it.skipIf(!present)("regenerates DOLE main.iri byte-for-byte", () => {

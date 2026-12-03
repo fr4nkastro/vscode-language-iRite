@@ -1,4 +1,5 @@
 /** Pure HTML renderer for the screen preview webview (no `vscode` import). */
+import { revSelectBlock, type RevSelectOption } from "./revSwitch";
 import { resolveImage } from "../rev";
 import { BUILTIN_IMAGE_HINT } from "../firmware/imageCache";
 import { PANELS, allGeometries, panelGeometry } from "./panels";
@@ -32,6 +33,8 @@ export interface RenderOptions {
 	title: string;
 	/** Preview-only state to restore (screen, panel, hidden widgets, z-order); sanitized before use. */
 	initialState?: unknown;
+	/** `.rev` dropdown (issue #27); omitted = no dropdown. */
+	revSelect?: RevSelectOption;
 }
 
 /** JSON safe to embed inside an inline script. */
@@ -439,6 +442,7 @@ export function renderScreensHtml(view: ScreensView, opts: RenderOptions): strin
 		.join("");
 	const diagTitle = view.diagnostics.map((d) => `line ${d.line}: ${d.message}`).join("\n");
 	const diag = `<span id="diag" title="${escapeHtml(diagTitle)}">${view.diagnostics.length} diagnostics</span>`;
+	const rs = revSelectBlock(opts.revSelect, opts.nonce);
 	const empty = view.screens.length ? "" : `<p>No widgets with a screen number were found in this .rev.</p>`;
 	return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
@@ -447,13 +451,14 @@ export function renderScreensHtml(view: ScreensView, opts: RenderOptions): strin
 <title>${escapeHtml(opts.title)}</title>
 <style>${STYLE}</style></head>
 <body class="single">
-<div id="bar">${buttons}<span id="panels">${panelButtons}</span>${diag}</div>
+<div id="bar">${rs.html}${buttons}<span id="panels">${panelButtons}</span>${diag}</div>
 ${empty}<div id="screens">
 ${sections}
 </div>
 <script nonce="${opts.nonce}">${SCRIPT.replace("__GEOM__", () => JSON.stringify(allGeometries()))
 		.replace("__PS__", () => PREVIEW_STATE_SOURCE)
 		.replace("__INIT__", () => jsonForScript(previewState.sanitize(opts.initialState)))}</script>
+${rs.script}
 </body></html>`;
 }
 

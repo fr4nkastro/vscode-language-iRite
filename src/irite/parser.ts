@@ -1,4 +1,4 @@
-import type { IriteCall, IriteField, IriteFileModel, IriteInclude, IriteRoutine } from './model';
+import type { IriteCall, IriteConstant, IriteField, IriteFileModel, IriteForLoop, IriteIndexAccess, IriteInclude, IriteRoutine } from './model';
 import { joinTokens, tokenize, type Token } from './tokenizer';
 
 /** Words that are never call targets / bare routine references. */
@@ -11,7 +11,7 @@ const ROUTINE_WORDS = new Set(['procedure', 'function', 'handler']);
 
 type Frame =
 	| { kind: 'if'; seen: string[]; cur: string }
-	| { kind: 'loop' }
+	| { kind: 'loop'; forLoop?: IriteForLoop }
 	| { kind: 'block' };
 
 class Parser {
@@ -216,11 +216,30 @@ class Parser {
 			}
 			this.model.enums.push({ file: this.file, line: start.line, name: name.text, members });
 		} else if (kind?.lower === 'array') {
-			this.skipStatement(); // array types are not modelled
+			this.noteArrayType(name, this.i);
+			this.skipStatement();
 		} else {
 			this.diag(start.line, `Unsupported type declaration "${name.text}"`);
 			this.skipStatement();
 		}
+	}
+
+	/** Records `array[bounds] of Elem` where tokens[at] is the `array` word (best effort, silent when malformed). */
+	private noteArrayType(name: Token, at: number): void {
+		if (this.tokens[at + 1]?.text !== '[') {
+			return;
+		}
+		const close = this.find(']', at + 2, true);
+		if (close === -1) {
+			return;
+		}
+		const semi = this.find(';', close, true);
+		const end = semi === -1 ? this.tokens.length : semi;
+		const elem = this.tokens[close + 1]?.lower === 'of' ? joinTokens(this.tokens.slice(close + 2, end)) : '';
+		(this.model.arrayTypes ??= []).push({
+			file: this.file, line: name.line, name: name.text,
+			bounds: joinTokens(this.tokens.slice(at + 2, close)), elementType: elem,
+		});
 	}
 
 	private varOrConstant(): void {
@@ -230,13 +249,18 @@ class Parser {
 		if (this.is('constant', 2)) {
 			const assign = this.find(':=', this.i, true);
 			if (assign !== -1 && assign < end) {
-				this.model.constants.push({
+				const constant: IriteConstant = {
 					file: this.file,
 					line: name.line,
 					name: name.text,
 					type: joinTokens(this.tokens.slice(this.i + 3, assign)),
 					value: joinTokens(this.tokens.slice(assign + 1, end)),
-				});
+				};
+				const comment = semi === -1 ? undefined : this.trailingComment(this.tokens[semi].end);
+				if (comment) {
+					constant.comment = comment;
+				}
+				this.model.constants.push(constant);
 			} else {
 				this.diag(name.line, `Malformed constant "${name.text}"`);
 			}
@@ -244,6 +268,17 @@ class Parser {
 		} else {
 			this.skipStatement(); // global variable
 		}
+	}
+
+	/** Text of a `-- comment` that follows `from` on the same line, trimmed; undefined when none. */
+	private trailingComment(from: number): string | undefined {
+		let nl = this.text.indexOf(String.fromCharCode(10), from);
+		if (nl === -1) {
+			nl = this.text.length;
+		}
+		const m = /^--(.*)$/.exec(this.text.slice(from, nl).trim());
+		const c = m?.[1].trim();
+		return c ? c : undefined;
 	}
 
 	private parseParams(open: number, close: number): IriteField[] {
@@ -370,9 +405,9 @@ class Parser {
 					this.i++;
 					if (next?.lower === 'if' || next?.lower === 'loop') {
 						this.i++;
-						frames.pop();
+						closeFrame(frames.pop(), t.line);
 					} else if (frames.length > 0) {
-						frames.pop();
+						closeFrame(frames.pop(), t.line);
 					} else {
 						routine.endLine = t.line;
 						if (this.tok?.kind === 'id' && !NON_CALL_WORDS.has(this.tok.lower) && this.peek(1)?.text === ';') {
@@ -416,9 +451,63 @@ class Parser {
 				this.diag(t.line, '"elsif" without matching "if"');
 			}
 		} else {
-			frames.push({ kind: 'loop' });
+			const forLoop = t.lower === 'for' ? this.noteForLoop(routine, this.i + 1, condEnd, t.line) : undefined;
+			frames.push(forLoop ? { kind: 'loop', forLoop } : { kind: 'loop' });
 		}
 		this.i = stop === -1 ? condEnd : stop + 1;
+	}
+
+	/** Records `v := a to b [by c]` for the head tokens in [from, to); undefined when it does not have that shape. */
+	private noteForLoop(routine: IriteRoutine, from: number, to: number, line: number): IriteForLoop | undefined {
+		const v = this.tokens[from];
+		if (v?.kind !== 'id' || this.tokens[from + 1]?.text !== ':=') {
+			return undefined;
+		}
+		let depth = 0;
+		let toAt = -1;
+		let byAt = -1;
+		for (let k = from + 2; k < to; k++) {
+			const t = this.tokens[k];
+			if (t.kind === 'str') {
+				continue;
+			}
+			if (t.text === '(' || t.text === '[') {
+				depth++;
+			} else if (t.text === ')' || t.text === ']') {
+				depth--;
+			} else if (depth === 0 && t.lower === 'to' && toAt === -1) {
+				toAt = k;
+			} else if (depth === 0 && t.lower === 'by' && toAt !== -1 && byAt === -1) {
+				byAt = k;
+			}
+		}
+		if (toAt === -1) {
+			return undefined;
+		}
+		const loop: IriteForLoop = {
+			var: v.text,
+			from: joinTokens(this.tokens.slice(from + 2, toAt)),
+			to: joinTokens(this.tokens.slice(toAt + 1, byAt === -1 ? to : byAt)),
+			line,
+		};
+		if (byAt !== -1) {
+			loop.by = joinTokens(this.tokens.slice(byAt + 1, to));
+		}
+		(routine.forLoops ??= []).push(loop);
+		return loop;
+	}
+
+	/** Records `name := expr;` at token index k when it starts a statement (not the `for` head). */
+	private noteLocalAssign(routine: IriteRoutine, k: number): void {
+		const prev = this.tokens[k - 1];
+		if (this.tokens[k + 1]?.text !== ':=' || (prev && prev.kind !== 'str' && !['then', 'loop', 'begin', 'else', ';'].includes(prev.lower))) {
+			return;
+		}
+		const semi = this.find(';', k + 2);
+		const end = semi === -1 ? this.tokens.length : semi;
+		if (end > k + 2) {
+			(routine.localAssigns ??= []).push({ target: this.tokens[k].text, value: joinTokens(this.tokens.slice(k + 2, end)), line: this.tokens[k].line });
+		}
 	}
 
 	/** Records calls found in tokens[from, to). */
@@ -433,6 +522,10 @@ class Parser {
 			if (next?.text !== '(' && prev?.text !== '.') {
 				this.noteIdRef(routine, t);
 				this.noteLiteralAssign(routine, k);
+				this.noteLocalAssign(routine, k);
+			}
+			if (next?.text === '[' && prev?.text !== '.') {
+				this.noteIndexAccess(routine, k, conditions);
 			}
 			if (next?.text === '(') {
 				const close = this.matchParen(k + 1);
@@ -446,6 +539,55 @@ class Parser {
 				routine.calls.push({ callee: t.text, args: [], line: t.line, conditions: [...conditions], parameterless: true });
 			}
 		}
+	}
+
+	/** Records `arr[idx] := v` (write) or another use of `arr[idx]` (read) for the array name at token index k. */
+	private noteIndexAccess(routine: IriteRoutine, k: number, conditions: string[]): void {
+		const t = this.tokens[k];
+		const close = this.find(']', k + 2, true);
+		if (close === -1) {
+			return;
+		}
+		const index = joinTokens(this.tokens.slice(k + 2, close));
+		const stmtEnd = (from: number): number => {
+			const semi = this.find(';', from);
+			return semi === -1 ? this.tokens.length : semi;
+		};
+		const access: IriteIndexAccess = { array: t.text, index, line: t.line, write: false };
+		const rhs = (from: number): void => {
+			const end = stmtEnd(from);
+			if (end > from) {
+				access.value = joinTokens(this.tokens.slice(from, end));
+				const last = this.tokens[end - 1].line;
+				if (last > t.line) {
+					access.endLine = last;
+				}
+			}
+		};
+		if (this.tokens[close + 1]?.text === ':=') {
+			access.write = true;
+			rhs(close + 2);
+		} else {
+			let s = k;
+			while (s > 0 && !['then', 'loop', 'begin', 'else', ';'].includes(this.tokens[s - 1].lower)) {
+				s--;
+			}
+			let j = s;
+			if (this.tokens[j]?.kind === 'id') {
+				j++;
+				while (this.tokens[j]?.text === '.' && this.tokens[j + 1]?.kind === 'id') {
+					j += 2;
+				}
+				if (this.tokens[j]?.text === ':=' && j < k) {
+					access.target = joinTokens(this.tokens.slice(s, j)).replace(/\s+/g, '');
+					rhs(j + 1);
+				}
+			}
+		}
+		if (conditions.length > 0) {
+			access.conditions = [...conditions];
+		}
+		(routine.indexAccesses ??= []).push(access);
 	}
 
 	/** Records one identifier use per name and line. */
@@ -486,6 +628,12 @@ class Parser {
 			}
 		}
 		return -1;
+	}
+}
+
+function closeFrame(frame: Frame | undefined, line: number): void {
+	if (frame?.kind === 'loop' && frame.forLoop) {
+		frame.forLoop.endLine = line;
 	}
 }
 

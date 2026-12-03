@@ -52,6 +52,7 @@ export function loadIriteProject(
 	visit(mainSrcPath);
 
 	resolveParameterless(models);
+	const arrayTypes = models.flatMap(m => m.arrayTypes ?? []);
 	return {
 		mainSrc: mainSrcPath,
 		files: models.map(m => m.file),
@@ -61,5 +62,6 @@ export function loadIriteProject(
 		constants: models.flatMap(m => m.constants),
 		routines: models.flatMap(m => m.routines),
 		diagnostics: [...models.flatMap(m => m.diagnostics), ...missing],
+		...(arrayTypes.length ? { arrayTypes } : {}),
 	};
 }

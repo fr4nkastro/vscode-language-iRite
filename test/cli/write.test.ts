@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { externalDir } from "../externalGolden";
 import { runCli } from "../../src/cli/revCli";
 import type { CliIo } from "../../src/cli/revCli";
 import { nodeIo } from "../../src/cli/nodeIo";
@@ -296,9 +297,9 @@ describe("widget rm", () => {
 });
 
 describe("DOLE golden round trip (copy in a temp dir)", () => {
-	const DIR = process.env.IRI_GOLDEN_DIR ?? "C:\\Users\\Allan Castro\\Documents\\localdev\\IPESAH\\DOLE";
-	const src = join(DIR, "main.rev");
-	it.skipIf(!existsSync(src))("widget set x changes only that WDGT line and the ConfigHash", () => {
+	const DIR = externalDir("IRI_GOLDEN_DIR");
+	const src = DIR ? join(DIR, "main.rev") : "";
+	it.skipIf(!src || !existsSync(src))("widget set x changes only that WDGT line and the ConfigHash", () => {
 		const dir = mkdtempSync(join(tmpdir(), "rev-cli-dole-"));
 		dirs.push(dir);
 		const file = join(dir, "main.rev");

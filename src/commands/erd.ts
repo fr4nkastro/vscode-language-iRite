@@ -12,8 +12,11 @@ import { backupPath } from '../editor/backup';
 import { loadIriteProject } from '../irite';
 import type { IriteProjectModel } from '../irite';
 import { parseRev } from '../rev';
+import { renderRevPickerInner , explicitRevArg } from '../fieldbusview/revPicker';
+import { parseSelectRevMessage } from '../revselect/revSelection';
 import { locateMainSrc, readText } from './locateProject';
 import { offerRegenerate } from './regenerateIri';
+import { revSelection } from './revSelection';
 
 const VIEW_TYPE = 'irite.showErd';
 
@@ -32,6 +35,7 @@ class ErdPanel {
  private project: IriteProjectModel | undefined;
  private session: ErdEditSession | undefined;
  private target: string | undefined;
+ private revPath: string | undefined;
  private disposed = false;
  private backup = '';
  private generation = 0;
@@ -41,7 +45,8 @@ class ErdPanel {
  private aliasPending = false;
  private recoveryMessage: string | undefined;
 
- private constructor(private readonly panel: vscode.WebviewPanel, private readonly mainSrc: string, editing: boolean) {
+ private constructor(private readonly panel: vscode.WebviewPanel, private readonly mainSrc: string, editing: boolean, initialRev: string | undefined) {
+  this.revPath = initialRev;
   const dir = path.dirname(mainSrc);
   const schedule = (): void => {
    clearTimeout(this.timer);
@@ -49,9 +54,14 @@ class ErdPanel {
   };
   for (const glob of ['*.rev', '**/*.iri', '**/*.src']) {
    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(dir, glob));
-   watcher.onDidChange(schedule); watcher.onDidCreate(schedule); watcher.onDidDelete(schedule);
+   watcher.onDidChange(schedule);
+   watcher.onDidCreate(() => { if (glob === '*.rev') this.refreshList(); schedule(); });
+   watcher.onDidDelete(() => { if (glob === '*.rev') this.refreshList(); schedule(); });
    this.watchers.push(watcher);
   }
+  this.watchers.push(revSelection.onDidChange(e => {
+   if (path.resolve(e.projectDir).toLowerCase() === path.resolve(dir).toLowerCase()) void this.follow(e.revPath);
+  }));
   panel.webview.onDidReceiveMessage((m: unknown) => this.onMessage(m));
   panel.onDidDispose(() => {
    this.disposed = true; clearTimeout(this.timer); this.watchers.forEach(w => w.dispose());
@@ -59,9 +69,18 @@ class ErdPanel {
   });
   this.render(editing);
  }
- static open(mainSrc: string, editing: boolean): void {
+ static async open(mainSrc: string, editing: boolean, explicit?: string): Promise<void> {
   const key = mainSrc.toLowerCase();
-  const existing = ErdPanel.panels.get(key);
+  let existing = ErdPanel.panels.get(key);
+  if (!existing) {
+   const resolved = await revSelection.resolve(path.dirname(mainSrc), {explicit, interactive:true});
+   existing = ErdPanel.panels.get(key);
+   if (!existing) {
+    const panel = vscode.window.createWebviewPanel(VIEW_TYPE, `ERD: ${path.basename(path.dirname(mainSrc))}`, vscode.ViewColumn.Beside, { enableScripts:true, retainContextWhenHidden:true });
+    ErdPanel.panels.set(key, new ErdPanel(panel, mainSrc, editing, resolved.path));
+    return;
+   }
+  } else if (explicit) await revSelection.set(path.dirname(mainSrc), explicit);
   if (existing) {
    existing.panel.reveal();
    if (existing.session?.unusable) {
@@ -77,8 +96,6 @@ class ErdPanel {
    }
    return;
   }
-  const panel = vscode.window.createWebviewPanel(VIEW_TYPE, `ERD: ${path.basename(path.dirname(mainSrc))}`, vscode.ViewColumn.Beside, { enableScripts:true, retainContextWhenHidden:true });
-  ErdPanel.panels.set(key, new ErdPanel(panel, mainSrc, editing));
  }
  private refreshIfSafe(): void {
   if (this.disposed || this.aliasPending || this.session?.editing || this.session?.busy || this.session?.unusable) return;
@@ -87,30 +104,59 @@ class ErdPanel {
   this.refreshedWithDraft = this.staged;
   this.render(false, this.staged);
  }
- private selectedTarget(): { readable?: string; writable?: string; ambiguous: boolean } {
+ /** Keeps the panel's file while it is still listed; otherwise takes the shared selection. */
+ private pickTarget(): void {
   const dir = path.dirname(this.mainSrc);
-  const names = fs.readdirSync(dir).filter(n => /\.rev$/i.test(n)).sort((a,b) => a.toLowerCase() === 'main.rev' ? -1 : b.toLowerCase() === 'main.rev' ? 1 : a.localeCompare(b));
-  const preferred = names.filter(n => n.toLowerCase() === 'main.rev');
-  const writable = preferred.length === 1 ? preferred[0] : preferred.length === 0 && names.length === 1 ? names[0] : undefined;
-  return { readable: names[0] ? path.join(dir, names[0]) : undefined, writable: writable ? path.join(dir, writable) : undefined, ambiguous: names.length > 0 && !writable };
+  if (!revSelection.list(dir).some(e => e.path.toLowerCase() === this.revPath?.toLowerCase())) this.revPath = revSelection.peek(dir).path;
+ }
+ private picker(): {entries: ReturnType<typeof revSelection.list>; selected: string | undefined} {
+  const entries = revSelection.list(path.dirname(this.mainSrc));
+  return {entries, selected:this.revPath};
+ }
+ /** The `.rev` list changed (file added/removed): refresh the dropdown without touching edit state. */
+ private refreshList(): void {
+  if (this.disposed) return;
+  const p = this.picker();
+  void this.panel.webview.postMessage({type:'revList', html:renderRevPickerInner(p.entries, p.selected)});
+ }
+ private async confirmDiscard(next: string): Promise<boolean> {
+  const label = 'Discard and switch';
+  return (await vscode.window.showWarningMessage(`Switch to ${path.basename(next)}? The unsaved database schema edits for ${path.basename(this.target ?? '')} will be discarded.`, {modal:true}, label)) === label;
+ }
+ /** The shared selection changed (here or elsewhere): confirm discarding staged edits, then re-render from that file. */
+ private async follow(revPath: string): Promise<void> {
+  if (this.disposed || this.session?.busy || revPath.toLowerCase() === this.revPath?.toLowerCase()) return;
+  if (this.staged && !(await this.confirmDiscard(revPath))) { void this.panel.webview.postMessage({type:'revSelectReset', path:this.revPath}); return; }
+  this.revPath = revPath;
+  this.staged = false; this.aliasPending = false; this.refreshPending = false; this.refreshedWithDraft = false; this.recoveryMessage = undefined;
+  this.render(!!this.session?.editing);
+ }
+ private async selectRev(revPath: string): Promise<void> {
+  const reset = (): void => { void this.panel.webview.postMessage({type:'revSelectReset', path:this.revPath}); };
+  if (this.session?.busy) return reset();
+  if (this.staged) {
+   if (!(await this.confirmDiscard(revPath))) return reset();
+   this.staged = false;
+  }
+  if (!(await revSelection.set(path.dirname(this.mainSrc), revPath))) reset();
  }
  private render(editing: boolean, preserveSession = false): void {
   this.generation++;
   try {
    const dir = path.dirname(this.mainSrc);
    this.project = loadIriteProject(this.mainSrc, readText);
-   const selection = this.selectedTarget();
-   this.target = selection.readable;
+   this.pickTarget();
+   this.target = this.revPath;
    let bytes: Buffer | undefined;
    try { bytes = this.target ? fs.readFileSync(this.target) : undefined; } catch { /* Keep the source-only reader available. */ }
    const rev = bytes ? parseRev(bytes.toString('utf8')) : undefined;
    if (!preserveSession) this.session = undefined;
-   if (!preserveSession && bytes && rev && this.target && selection.writable === this.target) {
+   if (!preserveSession && bytes && rev && this.target) {
     try {
      const target = this.target;
      const read = (): Buffer => {
       if (this.disposed) throw new Error('Editor closed; nothing was written.');
-      if (this.selectedTarget().writable !== target) throw new Error('Database target changed on disk; nothing was written. Reopen the editor.');
+      if (this.target !== target) throw new Error('Database target changed; nothing was written. Reopen the editor.');
       return fs.readFileSync(target);
      };
      this.session = new ErdEditSession(bytes, createDbSchema(rev), {
@@ -133,7 +179,7 @@ class ErdPanel {
     cspSource:this.panel.webview.cspSource, nonce:crypto.randomBytes(16).toString('base64'), title:`Database diagram: ${path.basename(dir)}`,
     editor:this.session ? {schema:this.session.model, startEditing:editing} : undefined, generation:this.generation,
     recoveryMessage:this.recoveryMessage,
-    disabledReason:selection.ambiguous ? 'Multiple .rev files make the database write target ambiguous; schema editing is disabled.' : undefined,
+    revPicker:this.picker(),
    });
   } catch (e) {
    this.panel.webview.html = '<!DOCTYPE html><html><body>Could not render the database diagram.</body></html>';
@@ -150,6 +196,8 @@ class ErdPanel {
    await vscode.window.showTextDocument(vscode.Uri.file(file), {selection:new vscode.Range(line,0,line,0), viewColumn:vscode.ViewColumn.One});
    return;
   }
+  const sel = parseSelectRevMessage(raw);
+  if (sel) { await this.selectRev(sel.path); return; }
   if (msg.generation !== this.generation) return;
   if (msg.type === 'erd-edit-mode' && typeof msg.editing === 'boolean') {
    if (this.session && !this.session.busy && !this.session.unusable) {
@@ -178,7 +226,8 @@ export function registerErdCommands(context: vscode.ExtensionContext): void {
   context.subscriptions.push(vscode.commands.registerCommand(id, async (arg?: unknown) => {
    const main = await locateMainSrc(arg);
    if (!main) { void vscode.window.showErrorMessage('iRite: no main.src found. Open a project containing main.src.'); return; }
-   ErdPanel.open(main, editing);
+   const explicit = explicitRevArg(arg);
+   await ErdPanel.open(main, editing, explicit);
   }));
  }
 }

@@ -1,6 +1,7 @@
 /** Self-contained call-map page (inline SVG + vanilla script, no external libs). Pure: no `vscode` imports. */
 import type { CallGraph } from "./callGraph";
 import type { SystemContext, ViewState } from "./callContext";
+import { revSelectBlock, type RevSelectOption } from "../preview/revSwitch";
 import { CALL_VIEWS_SOURCE } from "./callViews";
 
 export interface CallMapData {
@@ -14,6 +15,8 @@ export interface CallMapHtmlOptions {
 	cspSource: string;
 	nonce: string;
 	title: string;
+	/** `.rev` dropdown (issue #27); omitted = no dropdown. */
+	revSelect?: RevSelectOption;
 }
 
 const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -341,6 +344,7 @@ export function renderCallMapHtml(data: CallMapData, opts: CallMapHtmlOptions): 
 	const csp = `default-src 'none'; style-src ${esc(opts.cspSource)} 'unsafe-inline'; script-src 'nonce-${esc(opts.nonce)}';`;
 	const empty = data.graph.routines.length === 0 ? `<p class="empty">No routines found in this project.</p>` : "";
 	const diags = data.graph.diagnostics.length > 0 ? `<ul class="diag">${data.graph.diagnostics.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : "";
+	const rs = revSelectBlock(opts.revSelect, esc(opts.nonce));
 	return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
@@ -378,7 +382,7 @@ button.loc{color:var(--cm-accent);font-size:12px;padding:0 3px;text-decoration:u
 .cnt{fill:var(--cm-fg);font-size:10px;paint-order:stroke;stroke:var(--cm-bg);stroke-width:3px;pointer-events:none}
 #arr path{fill:currentColor}
 </style></head><body>
-<header><h1>${esc(opts.title)}</h1><nav id="crumbs" aria-label="Breadcrumb"></nav>
+<header><h1>${esc(opts.title)}</h1>${rs.html}<nav id="crumbs" aria-label="Breadcrumb"></nav>
 <div id="find"><input id="q" type="search" placeholder="Find a routine..." aria-label="Find a routine" autocomplete="off"><ul id="results" hidden></ul></div>
 <label class="opt"><input type="checkbox" id="optFolders"> Collapse to folders</label>
 <label class="opt"><input type="checkbox" id="optBuiltins"> Show built-ins</label>
@@ -387,5 +391,6 @@ ${empty}${diags}
 <main><div id="stage"><svg id="cm" xmlns="http://www.w3.org/2000/svg"><defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" style="color:var(--cm-fg)"/></marker></defs><g id="vp"></g></svg></div><aside id="side" aria-live="polite"></aside></main>
 <script type="application/json" id="cm-data">${jsonForScript(data)}</script>
 <script nonce="${esc(opts.nonce)}">${SCRIPT.replace("__VIEWS__", () => CALL_VIEWS_SOURCE)}</script>
+${rs.script}
 </body></html>`;
 }

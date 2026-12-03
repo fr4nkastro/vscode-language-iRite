@@ -1,7 +1,6 @@
 // irite.showCallMap: read-only webview with the C4-style call map (system -> modules -> routines).
 // Never writes `.src`/`.iri`/`.rev`.
 import * as crypto from "crypto";
-import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { buildCallGraph } from "../callmap/callGraph";
@@ -11,7 +10,9 @@ import { renderCallMapHtml } from "../callmap/callMapHtml";
 import { loadIriteProject } from "../irite";
 import type { IriteProjectModel } from "../irite";
 import { parseRev } from "../rev";
+import { selectedRevFromMessage } from "../preview/revSwitch";
 import { locateMainSrc, readText } from "./locateProject";
+import { revSelection } from "./revSelection";
 
 const VIEW_TYPE = "irite.showCallMap";
 
@@ -26,6 +27,8 @@ class CallMapPanel {
 	private constructor(
 		private readonly panel: vscode.WebviewPanel,
 		private readonly mainSrc: string,
+		/** `.rev` used for the system context; follows the shared selection (issue #27). */
+		private revPath: string | undefined,
 	) {
 		const dir = path.dirname(mainSrc);
 		const schedule = (): void => {
@@ -40,6 +43,14 @@ class CallMapPanel {
 			this.watchers.push(w);
 		}
 		panel.webview.onDidReceiveMessage((m: unknown) => this.onMessage(m));
+		this.watchers.push(
+			revSelection.onDidChange((e) => {
+				if (path.resolve(e.projectDir).toLowerCase() === path.resolve(dir).toLowerCase() && e.revPath !== this.revPath) {
+					this.revPath = e.revPath;
+					this.render();
+				}
+			}),
+		);
 		panel.onDidDispose(() => {
 			clearTimeout(this.timer);
 			this.watchers.forEach((w) => w.dispose());
@@ -48,11 +59,14 @@ class CallMapPanel {
 		this.render();
 	}
 
-	static open(mainSrc: string): void {
+	static open(mainSrc: string, revPath?: string): void {
 		const key = mainSrc.toLowerCase();
 		const existing = CallMapPanel.panels.get(key);
 		if (existing) {
 			existing.panel.reveal();
+			if (revPath) {
+				existing.revPath = revPath;
+			}
 			existing.render();
 			return;
 		}
@@ -60,23 +74,28 @@ class CallMapPanel {
 			enableScripts: true,
 			localResourceRoots: [],
 		});
-		CallMapPanel.panels.set(key, new CallMapPanel(panel, mainSrc));
+		CallMapPanel.panels.set(key, new CallMapPanel(panel, mainSrc, revPath));
 	}
 
 	private render(): void {
 		try {
 			const dir = path.dirname(this.mainSrc);
 			this.project = loadIriteProject(this.mainSrc, readText);
-			const revFile = fs
-				.readdirSync(dir)
-				.filter((n) => /\.rev$/i.test(n))
-				.sort((a, b) => (a.toLowerCase() === "main.rev" ? -1 : b.toLowerCase() === "main.rev" ? 1 : a.localeCompare(b)))[0];
-			const revText = revFile ? readText(path.join(dir, revFile)) : undefined;
+			const entries = revSelection.list(dir);
+			if (!this.revPath || !entries.some((e) => e.path.toLowerCase() === this.revPath!.toLowerCase())) {
+				this.revPath = revSelection.peek(dir).path;
+			}
+			const revText = this.revPath ? readText(this.revPath) : undefined;
 			const graph = buildCallGraph(this.project, dir);
 			const context = buildSystemContext(graph, path.basename(dir), revText !== undefined ? parseRev(revText) : undefined);
 			this.panel.webview.html = renderCallMapHtml(
 				{ graph, context, state: this.state },
-				{ cspSource: this.panel.webview.cspSource, nonce: crypto.randomBytes(16).toString("base64"), title: `Call map: ${path.basename(dir)}` },
+				{
+					cspSource: this.panel.webview.cspSource,
+					nonce: crypto.randomBytes(16).toString("base64"),
+					title: `Call map: ${path.basename(dir)}`,
+					revSelect: { entries, selected: this.revPath },
+				},
 			);
 		} catch (e) {
 			this.panel.webview.html = `<!DOCTYPE html><html><body>Could not render the call map.</body></html>`;
@@ -85,6 +104,17 @@ class CallMapPanel {
 	}
 
 	private onMessage(m: unknown): void {
+		const dir = path.dirname(this.mainSrc);
+		const chosen = selectedRevFromMessage(m, revSelection.list(dir));
+		if (chosen) {
+			void revSelection.set(dir, chosen).then((ok) => {
+				if (!ok) {
+					this.revPath = chosen;
+					this.render();
+				}
+			});
+			return;
+		}
 		const type = (m as { type?: unknown } | null)?.type;
 		if (type === "state") {
 			this.state = sanitizeViewState((m as { state?: unknown }).state) ?? this.state;
@@ -110,7 +140,8 @@ export function registerCallMapCommands(context: vscode.ExtensionContext): void 
 				void vscode.window.showErrorMessage("iRite: no main.src found. Open a project containing main.src.");
 				return;
 			}
-			CallMapPanel.open(main);
+			const rev = await revSelection.resolve(path.dirname(main), { interactive: true });
+			CallMapPanel.open(main, rev.path);
 		}),
 	);
 }

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { externalDir } from "../externalGolden";
 import { parseRev } from "../../src/rev";
 import { RevWriteError, applyWidgetPatches, computeCustomHash, readCustomHash } from "../../src/rev/serialize";
 
@@ -157,9 +158,10 @@ describe("hashes", () => {
 	});
 });
 
-describe("golden: the real DOLE main.rev (skipped when the reference project is absent)", () => {
-	const dole = join(process.env.USERPROFILE ?? process.env.HOME ?? "", "Documents/localdev/IPESAH/DOLE/main.rev");
-	it.skipIf(!existsSync(dole))("round-trips DOLE byte for byte and a one-widget move changes one line", () => {
+describe("golden: the real DOLE main.rev (opt-in with IRI_GOLDEN_DIR)", () => {
+	const DIR = externalDir("IRI_GOLDEN_DIR");
+	const dole = DIR ? join(DIR, "main.rev") : "";
+	it.skipIf(!dole || !existsSync(dole))("round-trips DOLE byte for byte and a one-widget move changes one line", () => {
 		const real = readFileSync(dole);
 		const t = real.toString("latin1");
 		expect(Buffer.from(applyWidgetPatches(t, []), "latin1").equals(real)).toBe(true);

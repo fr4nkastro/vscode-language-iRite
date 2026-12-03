@@ -15,6 +15,7 @@ vi.mock("vscode", () => ({
 	LanguageModelTextPart: class { constructor(public value: string) {} },
 	LanguageModelToolResult: class { constructor(public content: unknown[]) {} },
 }));
+vi.mock("../../src/commands/revSelection", () => ({ revSelection: { peek: () => ({ reason: "none" }) } }));
 vi.mock("../../src/cli/nodeIo", async importOriginal => {
 	const original = await importOriginal<typeof import("../../src/cli/nodeIo")>();
 	return { nodeIo: () => {
@@ -42,7 +43,7 @@ beforeEach(() => {
 	host.register.mockReturnValue({ dispose() {} });
 	const subscriptions: never[] = [];
 	registerLmTools({ subscriptions } as never);
-	expect(subscriptions).toHaveLength(14);
+	expect(subscriptions).toHaveLength(20);
 });
 
 describe("VS Code Copilot tool adapter", () => {

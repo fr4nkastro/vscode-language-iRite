@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import * as path from 'node:path';
+const P = (name: string): string => path.join('/project', name);
 
-const mocks = vi.hoisted(() => ({ commands: new Map<string, Function>(), events: [] as Function[], panels: [] as any[], names: ['main.rev'], reads: [] as string[], writes: [] as string[], revs: [] as any[], disk: Buffer.from('<Indicator><ConfigHash value="x"/><Config>\nDB.SCHEMA#1=10,0,A,3,4\nDB.ALIAS#1=T\n</Config></Indicator>'), temp: Buffer.alloc(0), corrupt: false, backups: [] as string[] }));
+const mocks = vi.hoisted(() => ({ commands: new Map<string, Function>(), events: [] as Function[], panels: [] as any[], names: ['main.rev'], reads: [] as string[], writes: [] as string[], revs: [] as any[], disk: Buffer.from('<Indicator><ConfigHash value="x"/><Config>\nDB.SCHEMA#1=10,0,A,3,4\nDB.ALIAS#1=T\n</Config></Indicator>'), temp: Buffer.alloc(0), corrupt: false, backups: [] as string[], pick: undefined as string | undefined }));
 vi.mock('vscode', () => ({
  RelativePattern: class { constructor(..._args: unknown[]) {} },
  ViewColumn: { Beside: 2, One: 1 },
@@ -12,6 +14,10 @@ vi.mock('vscode', () => ({
  }, showWarningMessage: vi.fn(), showInformationMessage: vi.fn() },
 }));
 vi.mock('fs', () => ({ readdirSync: () => mocks.names, readFileSync: (file: string) => { mocks.reads.push(file); return Buffer.from(mocks.disk); }, existsSync: () => false, copyFileSync: (file: string, backup: string) => { mocks.writes.push(file); mocks.backups.push(backup); }, writeFileSync: (file: string, data: Buffer) => { mocks.writes.push(file); mocks.temp = Buffer.from(data); }, renameSync: (file: string) => { mocks.writes.push(file); if (!mocks.corrupt) mocks.disk = Buffer.from(mocks.temp); }, statSync: () => ({mode: 0o644}), constants: {COPYFILE_EXCL: 1} }));
+vi.mock('../../src/commands/revSelection', async () => {
+ const { makeRevSelection } = await import('./revSelectionFake');
+ return { revSelection: makeRevSelection(() => mocks.names, () => mocks.pick) };
+});
 vi.mock('../../src/commands/locateProject', () => ({ locateMainSrc: async () => '/project/main.src', readText: () => '' }));
 vi.mock('../../src/irite', () => ({ loadIriteProject: () => ({ files: [], databases: [], routines: [], diagnostics: [] }) }));
 vi.mock('../../src/erd/erdModel', async importOriginal => {
@@ -25,7 +31,7 @@ async function setName(panel: any, generation: number, requestId: number, value:
  await panel.receive({type:'erd-edit-request', generation, requestId, message:{type:'draft-action', action:{kind:'setTable',table,property:'name',value}}});
 }
 
-afterEach(() => { vi.useRealTimers(); vi.resetModules(); mocks.commands.clear(); mocks.events.length = 0; mocks.panels.length = 0; mocks.reads.length = 0; mocks.writes.length = 0; mocks.revs.length = 0; mocks.names = ['main.rev']; mocks.disk = Buffer.from('<Indicator><ConfigHash value="x"/><Config>\nDB.SCHEMA#1=10,0,A,3,4\nDB.ALIAS#1=T\n</Config></Indicator>'); mocks.corrupt = false; mocks.backups.length = 0; vi.clearAllMocks(); });
+afterEach(async () => { (await import('../../src/commands/revSelection') as any).revSelection.clear(); vi.useRealTimers(); vi.resetModules(); mocks.commands.clear(); mocks.events.length = 0; mocks.panels.length = 0; mocks.reads.length = 0; mocks.writes.length = 0; mocks.revs.length = 0; mocks.names = ['main.rev']; mocks.disk = Buffer.from('<Indicator><ConfigHash value="x"/><Config>\nDB.SCHEMA#1=10,0,A,3,4\nDB.ALIAS#1=T\n</Config></Indicator>'); mocks.corrupt = false; mocks.backups.length = 0; vi.clearAllMocks(); });
 it('refreshes a clean read-only ERD with a rev when the watcher fires', async () => {
  vi.useFakeTimers();
  const { registerErdCommands } = await import('../../src/commands/erd');
@@ -88,22 +94,63 @@ it('refreshes a clean read-only ERD with a rev when the watcher fires', async ()
  expect(panel.webview.postMessage.mock.calls.at(-1)[0].draft.tables[0].name).toBe('Disk');
 });
 
-it.each([['z.rev', 'a.rev'], ['main.rev', 'MAIN.REV']])('keeps ambiguous targets %s and %s readable but not writable', async (first, second) => {
- mocks.names = [first, second];
+it('uses the shared selection for several .rev: reads and writes the picked file, with the dropdown at the top', async () => {
+ mocks.names = ['z.rev', 'a.rev'];
+ mocks.pick = P('z.rev');
  const { registerErdCommands } = await import('../../src/commands/erd');
  registerErdCommands({ subscriptions: [] } as any);
  await mocks.commands.get('irite.editDatabaseSchema')!();
  const panel = mocks.panels[0];
- expect(mocks.revs[0]).toBeDefined();
- expect(mocks.reads[0]).toMatch(first === 'z.rev' ? /a\.rev$/ : /main\.rev$/i);
- expect(panel.webview.html).toContain('Multiple .rev files make the database write target ambiguous; schema editing is disabled.');
- expect(panel.webview.html).toMatch(/id="edit-mode" type="button" disabled/);
- expect(panel.webview.html).toContain('let editing = false, available = false');
+ expect(mocks.reads[0]).toMatch(/z\.rev$/);
+ expect(panel.webview.html).toContain('<select id="revSelect"');
+ expect(panel.webview.html).toMatch(/<option value="[^"]*z\.rev" selected>/);
+ expect(panel.webview.html).not.toContain('ambiguous');
+ expect(panel.webview.html).toContain('let editing = true, available = true');
  const generation = Number(panel.webview.html.match(/const generation = (\d+)/)[1]);
- await panel.receive({type:'erd-edit-mode', generation, editing:true});
- await panel.receive({type:'erd-edit-request', generation, requestId:1, message:{type:'save'}});
- expect(panel.webview.postMessage).toHaveBeenCalledWith({type:'erd-edit-mode-state', generation, editing:false});
- expect(mocks.writes).toEqual([]);
+ await setName(panel, generation, 1, 'Changed');
+ await panel.receive({type:'erd-edit-request', generation, requestId:2, message:{type:'save'}});
+ const vscode = await import('vscode');
+ expect(vi.mocked(vscode.window.showWarningMessage).mock.calls[0][0]).toContain('z.rev');
+});
+
+it('switches the shown and written file in one step on a selectRev message, rejecting unknown or malformed ones', async () => {
+ mocks.names = ['main.rev', 'other.rev'];
+ const { registerErdCommands } = await import('../../src/commands/erd');
+ registerErdCommands({ subscriptions: [] } as any);
+ await mocks.commands.get('irite.showErd')!();
+ const panel = mocks.panels[0];
+ expect(mocks.reads[0]).toMatch(/main\.rev$/);
+ const before = panel.webview.html;
+ await panel.receive({type:'selectRev', path:P('other.txt')});
+ await panel.receive({type:'selectRev', path:P('elsewhere.rev')});
+ expect(panel.webview.html).toBe(before);
+ expect(mocks.reads).toHaveLength(1);
+ await panel.receive({type:'selectRev', path:P('other.rev')});
+ expect(mocks.reads.at(-1)).toMatch(/other\.rev$/);
+ expect(panel.webview.html).toMatch(/<option value="[^"]*other\.rev" selected>/);
+});
+
+it('follows a selection made elsewhere, and asks before discarding staged edits', async () => {
+ mocks.names = ['main.rev', 'other.rev'];
+ const { registerErdCommands } = await import('../../src/commands/erd');
+ const { revSelection } = await import('../../src/commands/revSelection');
+ registerErdCommands({ subscriptions: [] } as any);
+ await mocks.commands.get('irite.editDatabaseSchema')!();
+ const panel = mocks.panels[0];
+ let generation = Number(panel.webview.html.match(/const generation = (\d+)/)[1]);
+ await setName(panel, generation, 1, 'Staged');
+ const vscode = await import('vscode');
+ vi.mocked(vscode.window.showWarningMessage).mockReset().mockResolvedValueOnce(undefined as never);
+ const html = panel.webview.html;
+ await revSelection.set('/project', P('other.rev')); // declined: panel keeps main.rev
+ await new Promise(r => setTimeout(r, 0));
+ expect(vi.mocked(vscode.window.showWarningMessage).mock.calls[0][0]).toContain('other.rev');
+ expect(panel.webview.html).toBe(html);
+ expect(panel.webview.postMessage).toHaveBeenCalledWith({type:'revSelectReset', path:P('main.rev')});
+ vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce('Discard and switch' as never);
+ await panel.receive({type:'selectRev', path:P('other.rev')});
+ await new Promise(r => setTimeout(r, 0));
+ expect(mocks.reads.at(-1)).toMatch(/other\.rev$/);
 });
 
 it.each([['main.rev', 'alternate.rev'], ['alternate.rev']])('selects safe target and identifies it in confirmation: %s', async (...names) => {

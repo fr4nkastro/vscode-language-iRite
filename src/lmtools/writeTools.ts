@@ -1,4 +1,4 @@
-import { resolveTarget } from "./paths";
+import { resolveRev, revUsed } from "./activeRev";
 import type { PropertySchema } from "./schema";
 import type { ToolDef } from "./tools";
 import { runWriteInvocation } from "./writeInvocation";
@@ -22,7 +22,7 @@ function def(name: string, label: string, description: string, command: string[]
 	return {
 		name: `irite_${name}`, label, description, kind: "write",
 		inputSchema: { type: "object", additionalProperties: false, properties: {
-			rev: text("Path to a .rev or iRite project folder inside the workspace; omit for a single project."),
+			rev: text("Path to a .rev or iRite project folder inside the workspace. Optional: defaults to the active .rev (iRite: Select active .rev, else main.rev, else the only .rev); if it cannot be decided the tool fails and asks for rev."),
 			apply: { type: "boolean", description: "Default false: preview only. True requests a native VS Code confirmation and then applies only if approved." },
 			...properties,
 		}, ...(required.length ? { required } : {}) },
@@ -33,9 +33,15 @@ function def(name: string, label: string, description: string, command: string[]
 					return { ok: false, text: JSON.stringify({ ok: false, error: `${key} must not contain CLI option tokens` }) };
 				}
 			}
-			const target = await resolveTarget(input.rev as string | undefined, "rev", ctx);
+			const target = await resolveRev(input.rev as string | undefined, ctx);
 			if (!target.ok) return { ok: false, text: JSON.stringify({ ok: false, error: target.error }) };
-			return runWriteInvocation([...command, target.path, ...extra(input)], ctx, input.apply === true, ctx.confirmWrite, ctx.cancelled);
+			const result = await runWriteInvocation([...command, target.path, ...extra(input)], ctx, input.apply === true, ctx.confirmWrite, ctx.cancelled);
+			try {
+				const slot = typeof input.slot === "number" ? { slot: input.slot } : {};
+				return { ok: result.ok, text: JSON.stringify({ ...JSON.parse(result.text), revUsed: revUsed(target, slot) }) };
+			} catch {
+				return result;
+			}
 		},
 	};
 }
@@ -50,5 +56,7 @@ export const WRITE_TOOLS = [
 	def("dbSetField", "Set Database Field", "Change the name, type or string size of an existing database field.", ["db", "set-field"], { table, field, name: text("New column name."), type: dbType, size }, ["table", "field"], i => [value(i,"table"), value(i,"field"), ...assign(i,"name"), ...assign(i,"type"), ...assign(i,"size")]),
 	def("dbRmField", "Remove Database Field", "Remove a column from a table in the .rev database schema.", ["db", "rm-field"], { table, field }, ["table", "field"], i => [value(i,"table"), value(i,"field")]),
 	def("dbMoveField", "Move Database Field", "Move a column to a different position in its .rev database table.", ["db", "move-field"], { table, field, to: integer("New 1-based position.") }, ["table", "field", "to"], i => [value(i,"table"), value(i,"field"), value(i,"to")]),
+	def("fieldbusSet", "Set Fieldbus Card Settings", "Change editable fieldbus option-card settings (FB.* keys such as FB.BYTESWAP, FB.INPUT.SIZE) of an existing card slot in the .rev.", ["fieldbus", "set"], { slot: { type: "integer", minimum: 1, maximum: 6, description: "Option-card slot 1..6 that already has a fieldbus card (see irite_fieldbusCard)." }, fields: list("Individual KEY=VALUE strings, e.g. FB.BYTESWAP=WORD. Keys are the editable ones reported by irite_fieldbusCard.", 1) }, ["slot", "fields"], i => [...opt(i,"slot"), ...args(i)]),
+	def("fieldbusAddCard", "Add Fieldbus Card", "Add a fieldbus option card to a free option slot of the .rev (HARDWARE slot 0 becomes Fieldbus, whole default FB.* block written).", ["fieldbus", "add-card"], { slot: { type: "integer", minimum: 1, maximum: 6, description: "Free option-card slot 1..6 (HARDWARE code 0) to turn into a fieldbus card; an occupied slot is refused." } }, ["slot"], i => opt(i,"slot")),
 	def("regenIri", "Regenerate iRite Aliases", "Explicitly regenerate the sibling .iri from the .rev. Never edits the .rev itself.", ["regen-iri"], {}, []),
 ];

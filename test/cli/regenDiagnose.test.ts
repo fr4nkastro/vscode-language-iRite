@@ -12,9 +12,10 @@ import { parseRev } from "../../src/rev";
 import { groupSfcDiagnostics } from "../../src/sfc/sfcDiagnostics";
 import { buildSfc } from "../../src/sfc/sfcModel";
 import type { CliIo } from "../../src/cli/revCli";
+import { externalDir } from "../externalGolden";
 
 const FIX = join(__dirname, "../fixtures");
-const DOLE = process.env.IRI_GOLDEN_DIR ?? "C:\\Users\\Allan Castro\\Documents\\localdev\\IPESAH\\DOLE";
+const DOLE = externalDir("IRI_GOLDEN_DIR") ?? "";
 const sha = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
 const dirs: string[] = [];
 afterEach(() => {
@@ -147,7 +148,7 @@ describe("regen-iri", () => {
 		expect(r.body).toMatchObject({ ok: false, command: "regen-iri" });
 	});
 
-	it.skipIf(!existsSync(join(DOLE, "main.rev")) || !existsSync(join(DOLE, "main.iri")))("DOLE golden: a copy reports up to date (DOLE itself is never touched)", () => {
+	it.skipIf(DOLE === "" || !existsSync(join(DOLE, "main.rev")) || !existsSync(join(DOLE, "main.iri")))("DOLE golden: a copy reports up to date (DOLE itself is never touched)", () => {
 		const dir = tmp();
 		copyFileSync(join(DOLE, "main.rev"), join(dir, "main.rev"));
 		copyFileSync(join(DOLE, "main.iri"), join(dir, "main.iri"));

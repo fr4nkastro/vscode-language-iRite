@@ -15,6 +15,11 @@ vi.mock('vscode', () => ({
  RelativePattern: class {}, ViewColumn: {Beside: 2},
 }));
 vi.mock('../../src/commands/engine', () => ({checkRevolutionInstalled() {}, registerEngineCommands() {}}));
+vi.mock('../../src/commands/revSelection', async () => {
+ const fs = await import('node:fs');
+ const { makeRevSelection } = await import('./revSelectionFake');
+ return {registerRevSelection() {}, revSelection: makeRevSelection(d => fs.readdirSync(d))};
+});
 vi.mock('../../src/commands/lmTools', () => ({registerLmTools() {}}));
 vi.mock('../../src/commands/previewScreens', () => ({registerPreviewCommands() {}}));
 vi.mock('../../src/commands/screenEditor', () => ({registerScreenEditor() {}}));
@@ -23,6 +28,7 @@ vi.mock('../../src/commands/callMap', () => ({registerCallMapCommands() {}}));
 vi.mock('../../src/commands/docs', () => ({registerDocsCommands() {}}));
 vi.mock('../../src/commands/dbAccess', () => ({registerDbAccess() {}}));
 vi.mock('../../src/commands/firmwareImages', () => ({registerFirmwareImages() {}, sweepFirmwareCacheOnActivation() {}}));
+vi.mock('../../src/commands/fieldbus', () => ({registerFieldbusCommand() {}}));
 vi.mock('../../src/commands/locateProject', () => ({locateMainSrc: async () => path.resolve('test/fixtures/editor/main.src'), readText() { return ''; }}));
 vi.mock('../../src/irite', () => ({loadIriteProject: () => ({files: []})}));
 vi.mock('../../src/erd/erdModel', () => ({buildErd: () => ({tables: [], relations: [], diagnostics: []})}));
